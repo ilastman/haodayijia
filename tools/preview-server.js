@@ -73,6 +73,19 @@ function handleCall(payload) {
   if (name === 'bannerCRUD') return { code: 200, data: state.banner || [] };
   if (name === 'homeModuleCRUD') return { code: 200, data: state.homeModule || [] };
   if (name === 'scenicCRUD') return { code: 200, data: action === 'get' ? findById('scenic', id) : (state.scenic || []) };
+  if (name === 'strategyCRUD') {
+    const all = state.strategy || [];
+    if (action === 'get') {
+      const found = findById('strategy', id);
+      return found ? { code: 200, data: found } : { code: 404, msg: '记录不存在' };
+    }
+    if (action === 'publicList') {
+      const list = all.filter(s => s.online !== false).slice()
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      return { code: 200, data: { list, total: all.length, ids: all.map(s => s.id).filter(Boolean) } };
+    }
+    return { code: 200, data: all.slice() };
+  }
   if (name === 'hotelCRUD') return { code: 200, data: action === 'get' ? findById('hotel', id) : (state.hotel || []) };
   if (name === 'privateGroupCRUD') return { code: 200, data: action === 'get' ? findById('privateGroup', id) : (state.privateGroup || []) };
 

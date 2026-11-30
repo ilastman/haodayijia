@@ -15,6 +15,7 @@
     homeModule: 'homeModuleCRUD',
     banner: 'bannerCRUD',
     scenic: 'scenicCRUD',
+    strategy: 'strategyCRUD',
     hotel: 'hotelCRUD',
     privateGroup: 'privateGroupCRUD',
     inspirationPost: 'inspirationPostCRUD',

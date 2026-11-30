@@ -21,6 +21,7 @@ const ALLOWED = [
   'homeModuleCRUD',
   'bannerCRUD',
   'scenicCRUD',
+  'strategyCRUD',
   'hotelCRUD',
   'privateGroupCRUD',
   'userTripCRUD',

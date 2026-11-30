@@ -12,6 +12,7 @@
           ['private-group', '线路管理', '🧭'],
           ['hotel', '酒店管理', '🏨'],
           ['scenic', '景区管理', '⛰'],
+          ['strategy', '旅行攻略', '📖'],
           ['category', '分类管理', '🏷'],
           ['user-trip', '定制行程管理', '📋'],
           ['inspiration', '灵感广场管理', '✨'],
