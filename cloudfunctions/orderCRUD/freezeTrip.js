@@ -67,31 +67,89 @@ function buildImportedTrip(dbTrip, client, meta) {
   return frozen;
 }
 
-/* 财务区要显示的金额。有冻结的内部快照时读快照和对客价，否则仍读原来的 pricing / costs。 */
+function lineAmount(it) {
+  if (!it || typeof it !== 'object') return 0;
+  const raw = it.price != null ? it.price : it.unit;
+  const unit = num(String(raw == null ? '' : raw).replace(/[^\d.]/g, ''));
+  if (!(unit > 0)) return 0;
+  const qty = (it.qty == null || it.qty === '') ? 1 : Math.max(1, parseInt(it.qty, 10) || 1);
+  return Math.round(unit * qty * 100) / 100;
+}
+
+/* 没有完整 breakdown 时，只加总冻结里已经写明的金额。不把酒店标价、门票文本或人数换算成成本。 */
+function scanMapped(snap) {
+  let packageSum = 0;
+  let carPackage = 0;
+  let hotel = 0;
+  const plans = Array.isArray(snap && snap.plans) ? snap.plans : [];
+  plans.forEach(p => {
+    const selected = [];
+    (Array.isArray(p && p.packageSelections) ? p.packageSelections : []).forEach(g => {
+      (g && g.items || []).forEach(it => selected.push(it));
+    });
+    const rows = selected.length ? selected : [];
+    if (!rows.length) {
+      (p && p.scenicSnaps || []).forEach(s => {
+        (s && s.packages || []).forEach(it => rows.push(it));
+      });
+    }
+    rows.forEach(it => { packageSum += lineAmount(it); });
+    (p && p.hotelSnaps || []).forEach(h => {
+      if (!h || h.nightPrice == null || h.nightPrice === '') return;
+      hotel += lineAmount({ price: h.nightPrice, qty: h.qty || h.roomQty || 1 });
+    });
+  });
+  (Array.isArray(snap && snap.carPackageSelections) ? snap.carPackageSelections : []).forEach(g => {
+    (g && g.items || []).forEach(it => { carPackage += lineAmount(it); });
+  });
+  return {
+    package: Math.round(packageSum * 100) / 100,
+    carPackage: Math.round(carPackage * 100) / 100,
+    hotel: Math.round(hotel * 100) / 100
+  };
+}
+
+function round2(n) { return Math.round(num(n) * 100) / 100; }
+
+function fromParts(guest, hotel, ticket, pkg, car, carPackage, status) {
+  const cost = round2(hotel + ticket + pkg + car);
+  return {
+    frozen: true,
+    quote: guest,
+    cost,
+    profit: round2(guest - cost),
+    est: round2(guest - cost),
+    hotel, ticket, package: pkg, car, carPackage,
+    guestQuote: guest,
+    total: cost,
+    status: status || '',
+    guide: 0,
+    meal: 0,
+    misc: 0
+  };
+}
+
+/* 财务区要显示的金额。
+ * 有逐项 breakdown 时沿用快照合计。
+ * 只有冻结行程、没有完整核算时，成交价用对客总价，成本只填冻结里已经写明的套餐价、接送机和房费。
+ * 没有冻结副本时仍读原来的 pricing / costs。 */
 function financeOfOrder(order) {
   const snap = order && order.itinerary && order.itinerary.importedTrip;
   const q = snap && snap.quote;
   if (snap && isRealSnapshot(q)) {
     const guest = num(snap.guestQuote);
-    const cost = num(q.total);
-    return {
-      frozen: true,
-      quote: guest,
-      cost,
-      profit: Math.round((guest - cost) * 100) / 100,
-      est: Math.round((guest - cost) * 100) / 100,
-      hotel: num(q.hotel),
-      ticket: num(q.ticket),
-      package: num(q.package),
-      car: num(q.car),
-      carPackage: num(q.carPackage),
-      guestQuote: guest,
-      total: cost,
-      status: q.status || '',
-      guide: 0,
-      meal: 0,
-      misc: 0
-    };
+    return fromParts(guest, num(q.hotel), num(q.ticket), num(q.package), num(q.car), num(q.carPackage), q.status);
+  }
+  if (snap) {
+    const scanned = scanMapped(snap);
+    const guest = num(snap.guestQuote);
+    const hotel = (q && num(q.hotel) > 0) ? num(q.hotel) : scanned.hotel;
+    const ticket = (q && num(q.ticket) > 0) ? num(q.ticket) : 0;
+    const pkg = (q && num(q.package) > 0) ? num(q.package) : scanned.package;
+    const carPackage = (q && num(q.carPackage) > 0) ? num(q.carPackage) : scanned.carPackage;
+    let car = (q && num(q.car) > 0) ? num(q.car) : 0;
+    if (!(car > 0)) car = (num(snap.carCostOverride) > 0 ? num(snap.carCostOverride) : 0) + carPackage;
+    return fromParts(guest, hotel, ticket, pkg, car, carPackage, q && q.status);
   }
   const pricing = (order && order.pricing) || {};
   const costs = (order && order.costs) || {};
@@ -117,4 +175,4 @@ function financeOfOrder(order) {
   };
 }
 
-module.exports = { isRealSnapshot, buildImportedTrip, financeOfOrder };
+module.exports = { isRealSnapshot, buildImportedTrip, financeOfOrder, scanMapped };

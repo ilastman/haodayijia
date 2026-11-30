@@ -183,31 +183,61 @@
   }
 
   /* 与 cloudfunctions/orderCRUD/freezeTrip.js 的 financeOfOrder 同一口径。
-   * 导入后订单上有 itinerary.importedTrip.quote 时，财务读这份冻结价，不读被清零的 pricing / costs。 */
+   * 有逐项 breakdown 时读快照合计。没有完整核算时，成交价仍用冻结的对客总价，
+   * 成本只填冻结里已经写明的套餐价、接送机和房费，不拿酒店标价凑数。 */
   function orderFinance(order) {
     const n = v => { const x = Number(v); return isNaN(x) ? 0 : x; };
+    const lineAmount = it => {
+      if (!it || typeof it !== 'object') return 0;
+      const raw = it.price != null ? it.price : it.unit;
+      const unit = n(String(raw == null ? '' : raw).replace(/[^\d.]/g, ''));
+      if (!(unit > 0)) return 0;
+      const qty = (it.qty == null || it.qty === '') ? 1 : Math.max(1, parseInt(it.qty, 10) || 1);
+      return Math.round(unit * qty * 100) / 100;
+    };
+    const scanMapped = snap => {
+      let packageSum = 0, carPackage = 0, hotel = 0;
+      const plans = Array.isArray(snap && snap.plans) ? snap.plans : [];
+      plans.forEach(p => {
+        const selected = [];
+        (Array.isArray(p && p.packageSelections) ? p.packageSelections : []).forEach(g => {
+          (g && g.items || []).forEach(it => selected.push(it));
+        });
+        const rows = selected.length ? selected : [];
+        if (!rows.length) (p && p.scenicSnaps || []).forEach(s => { (s && s.packages || []).forEach(it => rows.push(it)); });
+        rows.forEach(it => { packageSum += lineAmount(it); });
+        (p && p.hotelSnaps || []).forEach(h => {
+          if (!h || h.nightPrice == null || h.nightPrice === '') return;
+          hotel += lineAmount({ price: h.nightPrice, qty: h.qty || h.roomQty || 1 });
+        });
+      });
+      (Array.isArray(snap && snap.carPackageSelections) ? snap.carPackageSelections : []).forEach(g => {
+        (g && g.items || []).forEach(it => { carPackage += lineAmount(it); });
+      });
+      return { package: Math.round(packageSum * 100) / 100, carPackage: Math.round(carPackage * 100) / 100, hotel: Math.round(hotel * 100) / 100 };
+    };
+    const fromParts = (guest, hotel, ticket, pkg, car, carPackage, status) => {
+      const cost = Math.round((hotel + ticket + pkg + car) * 100) / 100;
+      return {
+        frozen: true, quote: guest, cost, profit: Math.round((guest - cost) * 100) / 100,
+        est: Math.round((guest - cost) * 100) / 100,
+        hotel, ticket, package: pkg, car, carPackage, guestQuote: guest, total: cost,
+        status: status || '', guide: 0, meal: 0, misc: 0
+      };
+    };
     const snap = order && order.itinerary && order.itinerary.importedTrip;
     const q = snap && snap.quote;
     const real = !!(q && typeof q === 'object' && Array.isArray(q.breakdown) && q.breakdown.length);
-    if (snap && real) {
-      const guest = n(snap.guestQuote);
-      const cost = n(q.total);
-      return {
-        frozen: true,
-        quote: guest,
-        cost,
-        profit: Math.round((guest - cost) * 100) / 100,
-        est: Math.round((guest - cost) * 100) / 100,
-        hotel: n(q.hotel),
-        ticket: n(q.ticket),
-        package: n(q.package),
-        car: n(q.car),
-        carPackage: n(q.carPackage),
-        guestQuote: guest,
-        total: cost,
-        status: q.status || '',
-        guide: 0, meal: 0, misc: 0
-      };
+    if (snap && real) return fromParts(n(snap.guestQuote), n(q.hotel), n(q.ticket), n(q.package), n(q.car), n(q.carPackage), q.status);
+    if (snap) {
+      const scanned = scanMapped(snap);
+      const hotel = (q && n(q.hotel) > 0) ? n(q.hotel) : scanned.hotel;
+      const ticket = (q && n(q.ticket) > 0) ? n(q.ticket) : 0;
+      const pkg = (q && n(q.package) > 0) ? n(q.package) : scanned.package;
+      const carPackage = (q && n(q.carPackage) > 0) ? n(q.carPackage) : scanned.carPackage;
+      let car = (q && n(q.car) > 0) ? n(q.car) : 0;
+      if (!(car > 0)) car = (n(snap.carCostOverride) > 0 ? n(snap.carCostOverride) : 0) + carPackage;
+      return fromParts(n(snap.guestQuote), hotel, ticket, pkg, car, carPackage, q && q.status);
     }
     const pricing = (order && order.pricing) || {};
     const costs = (order && order.costs) || {};

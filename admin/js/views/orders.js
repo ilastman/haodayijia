@@ -175,12 +175,15 @@ window.VIEWS.orders = {
             <el-tab-pane label="成本 / 毛利" name="profit">
               <el-descriptions v-if="money(cur).frozen" :column="2" border size="small">
                 <el-descriptions-item label="酒店">¥{{money(cur).hotel}}</el-descriptions-item>
+                <el-descriptions-item label="车辆">¥{{money(cur).car}}</el-descriptions-item>
+                <el-descriptions-item label="导游">¥{{money(cur).guide}}</el-descriptions-item>
                 <el-descriptions-item label="门票">¥{{money(cur).ticket}}</el-descriptions-item>
+                <el-descriptions-item label="餐费">¥{{money(cur).meal}}</el-descriptions-item>
+                <el-descriptions-item label="杂费">¥{{money(cur).misc}}</el-descriptions-item>
                 <el-descriptions-item label="景区套餐">¥{{money(cur).package}}</el-descriptions-item>
-                <el-descriptions-item label="用车">¥{{money(cur).car}}</el-descriptions-item>
                 <el-descriptions-item label="其中接送机/车套票">¥{{money(cur).carPackage}}</el-descriptions-item>
                 <el-descriptions-item label="内部合计">¥{{money(cur).cost}}</el-descriptions-item>
-                <el-descriptions-item label="对客成交价">¥{{money(cur).guestQuote}}</el-descriptions-item>
+                <el-descriptions-item label="客户成交价">¥{{money(cur).guestQuote}}</el-descriptions-item>
                 <el-descriptions-item label="毛利">¥{{money(cur).profit}}</el-descriptions-item>
               </el-descriptions>
               <el-descriptions v-else :column="2" border size="small">

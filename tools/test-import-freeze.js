@@ -90,5 +90,65 @@ const clientOnly = buildImportedTrip(null, source, { tripId: 'trip-9', title: so
 eq(clientOnly.quote.package, stored.package, '云端行程缺失时用客户端带来的快照');
 eq(clientOnly.plans.length, 1, '客户端行程正文也能冻上');
 
+console.log('== 萧先生：没有 breakdown 也要显示冻结里已有的价 ==');
+const xiao = {
+  id: 'ord_mwu3kk5a8w42',
+  pricing: { quote: 0, estProfit: null, actualProfit: 0 },
+  costs: { hotel: 0, car: 0, guide: 0, ticket: 0, meal: 0, misc: 0 },
+  totalCost: 0,
+  payments: [],
+  itinerary: {
+    importedTrip: {
+      guestName: '萧先生',
+      guestQuote: 8200,
+      guestAdultPrice: 3500,
+      guestChildPrice: 1200,
+      carPackageSelections: [{ vehicleId: 'v1', items: [{ id: 'pickup', name: '接送机', price: '150' }] }],
+      plans: [
+        {
+          packageSelections: [{ scenicId: 's1', items: [{ name: '套餐甲', price: '15' }] }],
+          scenicSnaps: [{ id: 's1', name: '景区甲', packages: [{ name: '套餐甲', price: '15' }] }],
+          hotelSnaps: [{ id: 'h1', name: '酒店甲', stars: '4', area: '海拉尔', price: 880 }]
+        },
+        {
+          scenicSnaps: [{ id: 's2', name: '景区乙', packages: [{ name: '套餐乙', price: '30' }] }],
+          hotelSnaps: [{ id: 'h2', name: '酒店乙', stars: '5', area: '满洲里' }]
+        }
+      ]
+    }
+  }
+};
+const xfin = financeOfOrder(xiao);
+eq(xfin.frozen, true, '没有 breakdown 也算冻结单');
+eq(xfin.guestQuote, 8200, '客户成交价是冻结的 8200');
+eq(xfin.quote, 8200, '成交额不读被清零的 pricing.quote');
+eq(xfin.carPackage, 150, '接送机 150');
+eq(xfin.car, 150, '车辆行只有已写明的接送机');
+eq(xfin.package, 45, '套餐价 15+30，同一项不重复加');
+eq(xfin.hotel, 0, '酒店快照没有房费，不用标价 880');
+eq(xfin.ticket, 0, '没有写明的门票不算');
+eq(xfin.guide, 0, '导游保持 0');
+eq(xfin.meal, 0, '餐费保持 0');
+eq(xfin.cost, 195, '成本只加已能对应的金额');
+eq(xfin.profit, 8200 - 195, '毛利 = 8200 - 已能对应的成本');
+
+const night = financeOfOrder({
+  pricing: { quote: 0, actualProfit: 0 },
+  costs: { hotel: 0, car: 0, guide: 0, ticket: 0, meal: 0, misc: 0 },
+  totalCost: 0,
+  itinerary: { importedTrip: { guestQuote: 1000, plans: [{ hotelSnaps: [{ id: 'h', name: '有房费', nightPrice: 480, roomQty: 2 }] }] } }
+});
+eq(night.hotel, 960, '写明了每晚房费才计入酒店');
+
+const fs = require('fs');
+const path = require('path');
+const ordersSrc = fs.readFileSync(path.join(__dirname, '../admin/js/views/orders.js'), 'utf8');
+const ledgerSrc = fs.readFileSync(path.join(__dirname, '../admin/js/views/ledger.js'), 'utf8');
+const exportOrder = ordersSrc.slice(ordersSrc.indexOf('exportCSV()'), ordersSrc.indexOf('template:'));
+const exportLedger = ledgerSrc.slice(ledgerSrc.indexOf('exportCSV()'), ledgerSrc.indexOf('template:'));
+ok(exportOrder.indexOf('o.pricing && o.pricing.quote') >= 0 && exportOrder.indexOf('o.totalCost') >= 0, '订单导出仍读原成交价和成本');
+ok(exportLedger.indexOf('b.quote, b.cost, b.est, b.actual') >= 0, '台账导出仍读原字段');
+ok(ordersSrc.indexOf('label="客户成交价"') >= 0, '成本毛利页展示客户成交价');
+
 console.log('\n通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);
