@@ -251,6 +251,16 @@
   color: #4A463A;
 }
 
+.cp-car-pkgs {
+  padding-top: 16rpx;
+}
+
+.cp-car-pkg {
+  font-size: 26rpx;
+  line-height: 1.7;
+  color: #3D362A;
+}
+
 /* 底部按钮 */
 .cp-bottom {
   display: flex;

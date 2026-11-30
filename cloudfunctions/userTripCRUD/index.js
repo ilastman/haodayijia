@@ -11,7 +11,7 @@ const cloud = require('wx-server-sdk');
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = cloud.database();
 const { verifyAdminToken, resolveStaff } = require('./auth');
-const { packStoredCarUse, toPublicTrip } = require('./tripFields');
+const { packStoredCarUse, packCarPackages, packCarSnap, toPublicTrip } = require('./tripFields');
 const COLL = 'userTrip';
 
 async function isAdmin(token) { return !!(await verifyAdminToken(token)); }
@@ -93,6 +93,16 @@ exports.main = async (event) => {
       if (carUse) {
         doc.carUseCustom = carUse.carUseCustom;
         doc.carUseOffsets = carUse.carUseOffsets;
+      }
+      /* 没带套票或车辆快照时不写，避免旧客户端把已保存的用车说明覆盖掉。清空车辆时一并清掉。 */
+      if (!doc.carId) {
+        doc.carSnap = null;
+        doc.carPackageSelections = [];
+      } else {
+        const carPackages = packCarPackages(d.carPackageSelections);
+        if (carPackages) doc.carPackageSelections = carPackages;
+        const carSnap = packCarSnap(d.carSnap);
+        if (carSnap) doc.carSnap = carSnap;
       }
 
       const exist = await db.collection(COLL).where({ openid: OPENID, id: doc.id }).limit(1).get();

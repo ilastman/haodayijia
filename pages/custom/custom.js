@@ -545,19 +545,24 @@ Page(share.install({
       const trips = wx.getStorageSync('myTrips') || [];
       const idx = trips.findIndex(t => t && t.id === id);
       if (idx < 0) return;
-      trips[idx] = Object.assign({}, trips[idx], {
+      const patch = {
         carId: this.data.carId || '',
         carPackageSelections: this.data.carPackageSelections || [],
         carCostOverride: this.data.carCostOverride || '',
         carUseCustom: packed.carUseCustom,
         carUseOffsets: packed.carUseOffsets
-      });
+      };
+      const snap = quote.publicCarSnap(this.carsOf().filter(c => c.id === this.data.carId)[0] || null, patch.carPackageSelections);
+      if (snap) patch.carSnap = snap;
+      trips[idx] = Object.assign({}, trips[idx], patch);
       wx.setStorageSync('myTrips', trips);
     } catch (e) { /* ignore */ }
   },
 
   savePlan() {
     const carPacked = quote.packCarUse(this.data.carUseCustom, this.data.carUseOffsets);
+    const carPackageSelections = this.data.carPackageSelections || [];
+    const carSnap = quote.publicCarSnap(this.carsOf().filter(c => c.id === this.data.carId)[0] || null, carPackageSelections);
     const record = {
       id: this.data.editingTripId || '',
       days: this.data.days,
@@ -571,7 +576,8 @@ Page(share.install({
       pace: this.data.pace || '',
       clauses: clause.normalizeClauses(this.data.clauses),
       carId: this.data.carId || '',
-      carPackageSelections: this.data.carPackageSelections || [],
+      carPackageSelections,
+      carSnap: carSnap || null,
       carCostOverride: this.data.carCostOverride || '',
       carUseCustom: carPacked.carUseCustom,
       carUseOffsets: carPacked.carUseOffsets,

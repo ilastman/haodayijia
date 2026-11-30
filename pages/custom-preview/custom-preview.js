@@ -20,6 +20,17 @@ function carUseState(src) {
   return { carUseKnown: true, carUseCustom: packed.carUseCustom, carUseOffsets: packed.carUseOffsets };
 }
 
+function carContentState(carId, src) {
+  const s = src || {};
+  const carPackageSelections = Array.isArray(s.carPackageSelections) ? s.carPackageSelections : [];
+  const carSnap = (carId && s.carSnap && String(s.carSnap.id) === String(carId)) ? s.carSnap : null;
+  return {
+    carPackageSelections,
+    carSnap,
+    carView: quote.savedCarDisplay({ carId: carId || '', carPackageSelections, carSnap })
+  };
+}
+
 const FIXED_TIPS = [
   '草原昼夜温差大，即使夏季也请备一件薄外套',
   '呼伦贝尔盛夏多阵雨，建议随身携带雨具',
@@ -162,7 +173,10 @@ Page(share.install({
     travelView: clause.view(),
     carUseKnown: false,
     carUseCustom: false,
-    carUseOffsets: null
+    carUseOffsets: null,
+    carPackageSelections: [],
+    carSnap: null,
+    carView: null
   },
 
   onLoad(query) {
@@ -215,6 +229,9 @@ Page(share.install({
       place: quote.tripPlace(plans, plansScenicMap(plans), plansHotelMap(plans))
     });
     const carUse = carUseState(base) || (!fromList ? carUseState(saved) : null) || { carUseKnown: false, carUseCustom: false, carUseOffsets: null };
+    const tripSrc = base || (!fromList ? saved : {}) || {};
+    const carId = (base && base.carId) || (!fromList && saved.carId) || '';
+    const carContent = carContentState(carId, tripSrc);
     this._plans = plans;
     this.setData({
       days,
@@ -222,7 +239,10 @@ Page(share.install({
       adults,
       children,
       cover,
-      carId: (base && base.carId) || (!fromList && saved.carId) || '',
+      carId,
+      carPackageSelections: carContent.carPackageSelections,
+      carSnap: carContent.carSnap,
+      carView: carContent.carView,
       carUseKnown: carUse.carUseKnown,
       carUseCustom: carUse.carUseCustom,
       carUseOffsets: carUse.carUseOffsets,
@@ -249,10 +269,13 @@ Page(share.install({
     });
     this.refreshQuote();
     if (query.trip && !base) this.loadShared(query.trip);
-    else this.fillMissingSnaps(this._plans).then(ps => {
-      this._plans = ps;
-      this.setData({ heroTiles: this.buildHero(ps), dayList: ps.map((p, i) => this.buildDay(p, i, this.data.days)), overallTips: buildOverallTips(ps) });
-    }).catch(() => {});
+    else {
+      this.fillCarSnap();
+      this.fillMissingSnaps(this._plans).then(ps => {
+        this._plans = ps;
+        this.setData({ heroTiles: this.buildHero(ps), dayList: ps.map((p, i) => this.buildDay(p, i, this.data.days)), overallTips: buildOverallTips(ps) });
+      }).catch(() => {});
+    }
     // 私人定制生成后直接进入预览：自动存入「我的行程」（本地 + 云端），避免用户未点保存导致列表为空
     if (!query.trip && !fromList) this.saveToMine({ silent: true });
   },
@@ -280,6 +303,7 @@ Page(share.install({
       total: guestPrices.guestQuote
     }) || {};
     const carUse = carUseState(trip) || { carUseKnown: false, carUseCustom: false, carUseOffsets: null };
+    const carContent = carContentState(trip.carId || '', trip);
     this.setData({
       days,
       date: trip.date || '',
@@ -287,6 +311,9 @@ Page(share.install({
       children: childrenN,
       cover: trip.cover || '',
       carId: trip.carId || '',
+      carPackageSelections: carContent.carPackageSelections,
+      carSnap: carContent.carSnap,
+      carView: carContent.carView,
       carUseKnown: carUse.carUseKnown,
       carUseCustom: carUse.carUseCustom,
       carUseOffsets: carUse.carUseOffsets,
@@ -311,6 +338,42 @@ Page(share.install({
       isStaff: false,
       internalView: null
     });
+    this.fillCarSnap();
+  },
+
+  /* 旧行程只有 carId 时，按车型库补名称和说明。已有名称则不覆盖。 */
+  async fillCarSnap() {
+    const view = this.data.carView;
+    if (view && view.name) return;
+    if (!this.data.carId) return;
+    let list = null;
+    try { list = await api.vehicles(); } catch (e) { list = null; }
+    const cars = (list && list.length) ? list : (data.cars || []);
+    const car = cars.filter(c => c && c.id === this.data.carId)[0];
+    if (!car) return;
+    const snap = quote.publicCarSnap(car, this.data.carPackageSelections);
+    if (!snap) return;
+    const prev = this.data.carSnap;
+    if (prev && Array.isArray(prev.packages) && prev.packages.length && !snap.packages.length) {
+      snap.packages = prev.packages;
+      if (!snap.packageIntro) snap.packageIntro = prev.packageIntro || '';
+    }
+    this.setData({ carSnap: snap, carView: quote.savedCarView(snap) });
+    this.stickCarSnap(snap);
+  },
+
+  stickCarSnap(snap) {
+    const id = this.data.editingId;
+    if (!id || !snap || !snap.id) return;
+    try {
+      const trips = wx.getStorageSync('myTrips') || [];
+      const idx = trips.findIndex(t => t && t.id === id);
+      if (idx < 0) return;
+      const cur = trips[idx].carSnap;
+      if (cur && cur.name) return;
+      trips[idx] = Object.assign({}, trips[idx], { carSnap: snap, carId: trips[idx].carId || snap.id });
+      wx.setStorageSync('myTrips', trips);
+    } catch (e) { /* 补快照失败不影响当前页 */ }
   },
 
   // old trips saved without snaps: resolve cloud scenic/hotel ids from cloud lists
@@ -342,6 +405,8 @@ Page(share.install({
       children: this.data.children,
       cover: this.data.cover,
       carId: this.data.carId || '',
+      carPackageSelections: this.data.carPackageSelections || [],
+      carSnap: this.data.carSnap || null,
       guestName: this.data.guestName || '',
       guestAdultPrice: this.data.guestAdultPrice || '',
       guestChildPrice: this.data.guestChildPrice || '',
@@ -531,6 +596,8 @@ Page(share.install({
       clauses: clause.normalizeClauses(this.data.clauses),
       cover,
       carId: this.data.carId || '',
+      carPackageSelections: Array.isArray(this.data.carPackageSelections) ? this.data.carPackageSelections : [],
+      carSnap: this.data.carSnap || null,
       quote: (this.data.isStaff && this.data.internalView) ? {
         hotel: this.data.internalView.hotel || 0,
         ticket: this.data.internalView.ticket || 0,

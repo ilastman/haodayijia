@@ -379,6 +379,7 @@ const api = {
       cover: t.cover || '',
       carId: t.carId || '',
       carPackageSelections: Array.isArray(t.carPackageSelections) ? t.carPackageSelections : [],
+      carSnap: (t.carSnap && t.carSnap.id) ? t.carSnap : null,
       carCostOverride: t.carCostOverride || '',
       staffRemark: t.staffRemark || '',
       plans: (Array.isArray(t.plans) && t.plans.length)
