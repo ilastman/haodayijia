@@ -275,6 +275,7 @@ const copy = {
     slogan: '走到哪一片草地，哪里就是你的花园。',
     dayUnit: '天',
     hotelLabel: '当日住宿',
+    carTitle: '用车',
     hotelAltTitle: '或以下同等级酒店：',
     noteLabel: '行程备注',
     noScenic: '自由安排',

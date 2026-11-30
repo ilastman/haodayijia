@@ -344,6 +344,85 @@ function vehicleCaption(car) {
   if (stated) return intro;
   return intro + '（' + CAR_ILLUS_NOTE + '）';
 }
+
+/* 已勾选的车套票，只留名称。金额留在 carPackageSelections，展示快照不带价格。 */
+function selectedCarPackages(vehicleId, sels) {
+  const vid = String(vehicleId || '');
+  const groups = Array.isArray(sels) ? sels : [];
+  const matched = vid ? groups.filter(x => x && String(x.vehicleId) === vid) : groups;
+  const out = [];
+  const seen = {};
+  matched.forEach(g => {
+    (g && Array.isArray(g.items) ? g.items : []).forEach(it => {
+      const name = String((it && it.name) || '').trim();
+      if (!name) return;
+      const id = String((it && it.id) || name);
+      if (seen[id]) return;
+      seen[id] = 1;
+      out.push({ id, name: name.slice(0, 40) });
+    });
+  });
+  return out.slice(0, 30);
+}
+
+/* 保存行程时冻结车辆说明和已选套票名称，预览页不必再查车型库。 */
+function publicCarSnap(car, sels) {
+  if (!car || !car.id) return null;
+  return {
+    id: String(car.id),
+    name: String(car.name || '').trim().slice(0, 40),
+    image: String(car.image || car.cover || '').trim(),
+    intro: String(car.intro || '').trim(),
+    caption: vehicleCaption(car),
+    regionLevel1: String(car.regionLevel1 || '').trim().slice(0, 24),
+    category: String(car.category || car.type || '').trim().slice(0, 24),
+    lineType: String(car.lineType || '').trim().slice(0, 24),
+    seats: String(car.seats == null ? '' : car.seats).trim().slice(0, 8),
+    packageIntro: String(car.packageIntro || '').trim(),
+    packages: selectedCarPackages(car.id, sels)
+  };
+}
+
+function savedCarView(snap) {
+  if (!snap || !snap.id) return null;
+  const bits = [];
+  if (snap.regionLevel1) bits.push(snap.regionLevel1);
+  if (snap.category) bits.push(snap.category);
+  if (snap.lineType) bits.push(snap.lineType);
+  let meta = bits.join(' · ');
+  if (snap.seats) meta = meta ? (meta + ' · ' + snap.seats + '座') : (snap.seats + '座');
+  const packages = selectedCarPackages(snap.id, [{ vehicleId: snap.id, items: snap.packages }]);
+  const caption = snap.caption || vehicleCaption(snap);
+  const packageIntro = String(snap.packageIntro || '').trim();
+  if (!snap.name && !caption && !packageIntro && !packages.length && !snap.image) return null;
+  return {
+    id: String(snap.id),
+    name: snap.name || '',
+    image: snap.image || '',
+    meta,
+    caption,
+    packageIntro,
+    packages
+  };
+}
+
+/* 已保存行程的用车展示。有快照用快照；否则只拿出已选套票名称（如接送机）。 */
+function savedCarDisplay(src) {
+  const s = src || {};
+  if (s.carSnap && s.carSnap.id) return savedCarView(s.carSnap);
+  const packages = selectedCarPackages(s.carId, s.carPackageSelections);
+  if (!packages.length) return null;
+  return {
+    id: String(s.carId || ''),
+    name: '',
+    image: '',
+    meta: '',
+    caption: '',
+    packageIntro: '',
+    packages
+  };
+}
+
 /* 车套票合计：按次计价（不乘人数）；carPackageSelections=[{vehicleId, items:[{id,name,price}]}] */
 function carPackageAmount(vehiclesById, sels) {
   let total = 0; const rows = [];
@@ -874,7 +953,7 @@ module.exports = {
   num, parseTicketPrice, ticketUnits, ticketPersons, ticketCategoriesOf, defaultTicketCat, isNoTicket, packagesOf, packageSelectionsAmount, normDate, monthOf, seasonOf, addDays,
   periodHasDate, periodHasMonth,
   bookingsOf, periodsOnDate, roomTypesOnDate, roomTypesOf, priceOfRoom, priceInfoOfRoom, matchHotelPrice,
-  priceInfoOfVehicle, vehiclePackagesOf, vehicleCaption, vehicleHasImage, carPackageAmount, vehicleDaysAmount, vehicleDaysByOffsets,
+  priceInfoOfVehicle, vehiclePackagesOf, vehicleCaption, vehicleHasImage, publicCarSnap, savedCarView, savedCarDisplay, carPackageAmount, vehicleDaysAmount, vehicleDaysByOffsets,
   sanitizeCarOffsets, hasCarUseField, packCarUse, pickCarUse, carryMissingCarUse, readCarUse, stepCarUse, toggleCarUseOffset,
   carUseAfterToggle, droppedCarDays,
   carUseDayViews, publicSharePayload, resolveCarOffsets,

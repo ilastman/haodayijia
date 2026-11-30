@@ -40,6 +40,31 @@
     <view class="cp-price-note" wx:if="{{guestTotalNote}}">{{guestTotalNote}}</view>
   </view>
 
+  <!-- 用车：车型说明和已选套票（如接送机），跟保存的行程一起展示 -->
+  <view class="cp-plan" wx:if="{{carView}}">
+    <view class="cp-day">
+      <view class="cp-day-scene">
+        <text class="cp-day-name">{{c.carTitle}}</text>
+      </view>
+      <view class="cp-hotel" wx:if="{{carView.name || carView.image}}">
+        <view class="cp-thumb" wx:if="{{carView.image}}"><image class="cp-thumb-img" src="{{carView.image}}" mode="aspectFill" /></view>
+        <view class="cp-spot-body">
+          <view class="cp-spot-name">{{carView.name}}</view>
+          <view class="cp-spot-sub" wx:if="{{carView.meta}}">{{carView.meta}}</view>
+        </view>
+      </view>
+      <view class="cp-car-pkgs" wx:if="{{carView.packages.length}}">
+        <view class="cp-car-pkg" wx:for="{{carView.packages}}" wx:for-item="pk" wx:key="id">{{pk.name}}</view>
+      </view>
+      <view class="cp-note" wx:if="{{carView.packageIntro}}">
+        <view class="cp-note-text">{{carView.packageIntro}}</view>
+      </view>
+      <view class="cp-note" wx:if="{{carView.caption}}">
+        <view class="cp-note-text">{{carView.caption}}</view>
+      </view>
+    </view>
+  </view>
+
   <!-- 按天行程 -->
   <view class="cp-plan">
     <view class="cp-day" wx:for="{{dayList}}" wx:key="index" wx:for-item="day">
