@@ -325,12 +325,39 @@
   background: #EDE4D2;
 }
 
-.opt-thumb {
-  width: 120rpx;
-  height: 80rpx;
-  border-radius: 10rpx;
-  margin-right: 16rpx;
-  flex: 0 0 120rpx;
+/* 后台图库：一行两张，只显示图片。宽按面板均分，高为 3:2 */
+.lib-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8rpx 24rpx 24rpx;
+  box-sizing: border-box;
+}
+
+.lib-cell {
+  position: relative;
+  flex: 0 0 calc((100% - 14rpx) / 2);
+  width: calc((100% - 14rpx) / 2);
+  margin-bottom: 14rpx;
+  border-radius: 12rpx;
+  overflow: hidden;
+  background: #EDE4D2;
+}
+
+.lib-cell::before {
+  content: '';
+  display: block;
+  padding-top: 66.67%;
+}
+
+.lib-img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
   background: #EDE4D2;
 }
 

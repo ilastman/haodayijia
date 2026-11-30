@@ -292,11 +292,12 @@
         <view class="sheet-confirm" bindtap="closeSheet">{{c.sheetConfirm}}</view>
       </view>
       <scroll-view scroll-y="{{true}}" class="sheet-list">
-        <view class="opt" wx:for="{{coverLib}}" wx:key="id" catchtap="pickCoverLib" data-url="{{item.url}}">
-          <image class="opt-thumb" src="{{item.url}}" mode="aspectFill" />
-          <view class="opt-body"><view class="opt-name">{{item.name}}</view></view>
+        <view class="lib-grid" wx:if="{{coverLib.length}}">
+          <view class="lib-cell" wx:for="{{coverLib}}" wx:key="id" catchtap="pickCoverLib" data-url="{{item.url}}">
+            <image class="lib-img" src="{{item.url}}" mode="aspectFill" />
+          </view>
         </view>
-        <view class="sel-empty" wx:if="{{coverLib.length === 0}}">封面图库还是空的，可先上传，或在后台「图库管理 · 私人定制封面」添加</view>
+        <view class="sel-empty" wx:else>封面图库还是空的，可先上传，或在后台「图库管理 · 私人定制封面」添加</view>
       </scroll-view>
     </view>
   </view>
@@ -309,11 +310,12 @@
         <view class="sheet-confirm" bindtap="closeSheet">{{c.sheetConfirm}}</view>
       </view>
       <scroll-view scroll-y="{{true}}" class="sheet-list">
-        <view class="opt" wx:for="{{promoLib}}" wx:key="id" catchtap="pickPromoLib" data-url="{{item.url}}">
-          <image class="opt-thumb" src="{{item.url}}" mode="aspectFill" />
-          <view class="opt-body"><view class="opt-name">{{item.name}}</view></view>
+        <view class="lib-grid" wx:if="{{promoLib.length}}">
+          <view class="lib-cell" wx:for="{{promoLib}}" wx:key="id" catchtap="pickPromoLib" data-url="{{item.url}}">
+            <image class="lib-img" src="{{item.url}}" mode="aspectFill" />
+          </view>
         </view>
-        <view class="sel-empty" wx:if="{{promoLib.length === 0}}">宣传图库还是空的，可直接上传，或在后台按酒店 / 景区分类添加</view>
+        <view class="sel-empty" wx:else>宣传图库还是空的，可直接上传，或在后台按酒店 / 景区分类添加</view>
       </scroll-view>
     </view>
   </view>
