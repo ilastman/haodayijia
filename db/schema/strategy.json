@@ -1,0 +1,38 @@
+{
+  "collections": {
+    "strategy": {
+      "fields": {
+        "_id": { "type": "string", "description": "云开发自动生成ID" },
+        "id": { "type": "string", "required": true, "description": "业务ID，与小程序攻略详情 ?id= 对应" },
+        "title": { "type": "string", "required": true, "description": "标题" },
+        "category": { "type": "string", "required": true, "description": "分类，与小程序芯片一致：穿搭指南 / 季节出行 / 避坑攻略 / 目的地介绍" },
+        "summary": { "type": "string", "description": "列表摘要" },
+        "body": { "type": "string", "description": "正文纯文本，段落以空行分隔" },
+        "date": { "type": "string", "description": "发布日期 YYYY-MM-DD" },
+        "cover": { "type": "string", "description": "封面图（cloud:// fileID 或图片地址）" },
+        "images": { "type": "array", "items": { "type": "string" }, "default": [], "description": "正文配图" },
+        "content": {
+          "type": "array",
+          "default": [],
+          "description": "详情块，与小程序 strategy-detail 一致",
+          "items": {
+            "type": "object",
+            "fields": {
+              "t": { "type": "string", "description": "p 段落 / img 图片" },
+              "text": { "type": "string", "description": "段落文字" },
+              "src": { "type": "string", "description": "图片地址，t=img 时使用" }
+            }
+          }
+        },
+        "online": { "type": "boolean", "default": true, "description": "是否发布。false 时小程序列表不展示" }
+      },
+      "indexes": [
+        { "fields": ["id"] },
+        { "fields": ["online"] },
+        { "fields": ["category"] },
+        { "fields": ["date"] }
+      ],
+      "remarks": "旅行攻略。小程序 pages/strategy 在本集合为空时继续使用 utils/data.js 内置示例；有记录后与内置示例按 id 合并，已发布的后台攻略进入列表。与灵感广场 inspirationPost 不是同一集合。"
+    }
+  }
+}

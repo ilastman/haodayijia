@@ -1,5 +1,6 @@
 const copy = require('../../utils/copy');
 const data = require('../../utils/data');
+const api = require('../../utils/api');
 const { ICONS } = require('../../utils/util');
 
 Page({
@@ -15,16 +16,33 @@ Page({
   },
 
   onLoad() {
+    this._all = data.strategies;
     this.apply();
+  },
+
+  onShow() {
+    this.loadCloud();
+  },
+
+  async loadCloud() {
+    try {
+      const pack = await api.strategies();
+      if (!pack) return;
+      this._all = api.mergeStrategies(data.strategies, pack);
+      this.apply();
+    } catch (e) {
+      // 云端不可用时继续显示内置攻略
+    }
   },
 
   apply() {
     const { activeCat, search } = this.data;
     const kw = search.trim();
+    const all = this._all || data.strategies;
     this.setData({
-      list: data.strategies.filter(a => {
+      list: all.filter(a => {
         if (activeCat !== copy.strategy.all && a.category !== activeCat) return false;
-        if (kw && a.title.indexOf(kw) === -1 && a.summary.indexOf(kw) === -1) return false;
+        if (kw && a.title.indexOf(kw) === -1 && (a.summary || '').indexOf(kw) === -1) return false;
         return true;
       })
     });

@@ -142,6 +142,60 @@ function toHotel(h) {
   };
 }
 
+/* 旅行攻略(后台 strategy) -> 小程序列表/详情。与灵感广场 inspirationPost 不是同一集合。 */
+function toStrategy(s) {
+  let content = Array.isArray(s.content) ? s.content.map(c => ({
+    t: c && c.t === 'img' ? 'img' : 'p',
+    text: (c && c.text) || '',
+    src: (c && c.src) || ''
+  })) : [];
+  content = content.filter(c => (c.t === 'img' ? (c.src || c.text) : c.text));
+  if (!content.length) {
+    content = String(s.body || s.summary || '').split(/\n+/).map(t => t.trim()).filter(Boolean).map(text => ({ t: 'p', text }));
+  }
+  const have = {};
+  content.forEach(c => { if (c.t === 'img' && c.src) have[c.src] = 1; });
+  (Array.isArray(s.images) ? s.images : []).forEach(src => {
+    if (src && !have[src]) content.push({ t: 'img', src, text: '' });
+  });
+  return {
+    id: s.id,
+    title: s.title || '',
+    category: s.category || '',
+    summary: s.summary || '',
+    date: s.date ? String(s.date).slice(0, 10) : '',
+    cover: s.cover || '',
+    content,
+    online: s.online !== false
+  };
+}
+
+/* 云端攻略与内置示例按 id 合并。集合没有任何记录时保持原列表。 */
+function mergeStrategies(localList, pack) {
+  const local = Array.isArray(localList) ? localList : [];
+  if (!pack || !pack.total) return local.slice();
+  const cloudById = {};
+  (pack.list || []).forEach(a => { if (a && a.id) cloudById[a.id] = a; });
+  const known = {};
+  (pack.ids || []).forEach(id => { known[id] = 1; });
+  const merged = [];
+  const seen = {};
+  local.forEach(a => {
+    if (!a || !a.id) return;
+    if (known[a.id]) {
+      if (cloudById[a.id]) { merged.push(cloudById[a.id]); seen[a.id] = 1; }
+    } else {
+      merged.push(a);
+      seen[a.id] = 1;
+    }
+  });
+  (pack.list || []).forEach(a => {
+    if (a && a.id && !seen[a.id]) { merged.push(a); seen[a.id] = 1; }
+  });
+  merged.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  return merged;
+}
+
 function mapComments(list) {
   return (Array.isArray(list) ? list : []).map(c => ({
     name: c.nickname || c.name || '旅行者',
@@ -286,6 +340,31 @@ const api = {
     if (!h || !h.id) return null;
     return toHotel(h);
   },
+
+  // 旅行攻略。集合为空或云函数未部署时返回 null，调用方继续用内置示例。
+  async strategies() {
+    const res = await cloud.callFunction('strategyCRUD', { action: 'publicList' });
+    if (!res || res.code !== 200 || !res.data) return null;
+    const data = res.data;
+    const total = Number(data.total) || 0;
+    if (!total) return null;
+    return {
+      total,
+      ids: data.ids || [],
+      list: (data.list || []).map(toStrategy)
+    };
+  },
+
+  // 单篇攻略。found=false 表示云端没有这条（可回退内置）；found=true 且 article=null 表示已下架。
+  async getStrategy(id) {
+    if (!id) return { found: false };
+    const res = await cloud.callFunction('strategyCRUD', { action: 'get', id });
+    if (!res || res.code !== 200 || !res.data || !res.data.id) return { found: false };
+    if (res.data.online === false) return { found: true, article: null };
+    return { found: true, article: toStrategy(res.data) };
+  },
+
+  mergeStrategies,
 
   // 灵感广场（仅审核通过）
   async inspirationPosts() {
