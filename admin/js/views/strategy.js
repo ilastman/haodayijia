@@ -64,7 +64,7 @@ window.VIEWS.strategy = {
         };
         this.dlg = true;
       },
-      save() {
+      async save() {
         const title = String(this.form.title || '').trim();
         if (!title) { ElementPlus.ElMessage.warning('请输入标题'); return; }
         if (!this.form.category) { ElementPlus.ElMessage.warning('请选择分类'); return; }
@@ -84,18 +84,31 @@ window.VIEWS.strategy = {
           content,
           online: this.form.online !== false
         };
-        if (this.form.id) { Store.update('strategy', this.form.id, doc); ElementPlus.ElMessage.success('已保存'); }
-        else { Store.add('strategy', doc); ElementPlus.ElMessage.success('已新增'); }
+        const editing = !!this.form.id;
+        try {
+          if (editing) await Store.update('strategy', this.form.id, doc);
+          else await Store.add('strategy', doc);
+        } catch (e) {
+          return;
+        }
+        ElementPlus.ElMessage.success(editing ? '已保存' : '已新增');
         this.dlg = false;
       },
-      onOnline(row, val) {
-        Store.update('strategy', row.id, { online: !!val });
+      async onOnline(row, val) {
+        try { await Store.update('strategy', row.id, { online: !!val }); }
+        catch (e) { /* 云端失败时 store 已回滚并提示 */ }
       },
-      del(s) { Store.remove('strategy', s.id); ElementPlus.ElMessage.success('已删除'); },
-      batchDel() {
+      async del(s) {
+        try { await Store.remove('strategy', s.id); }
+        catch (e) { return; }
+        ElementPlus.ElMessage.success('已删除');
+      },
+      async batchDel() {
         if (!this.selected.length) return;
-        Store.remove('strategy', this.selected);
-        ElementPlus.ElMessage.success('已批量删除 ' + this.selected.length + ' 条');
+        const n = this.selected.length;
+        try { await Store.remove('strategy', this.selected); }
+        catch (e) { return; }
+        ElementPlus.ElMessage.success('已批量删除 ' + n + ' 条');
         this.selected = [];
       },
       toggleSel(id, v) {
