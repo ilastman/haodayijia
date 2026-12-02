@@ -17,6 +17,28 @@ const PRICE_COLL = 'hotelPrice';
 
 async function isAdmin(token) { return !!(await verifyAdminToken(token)); }
 function strip(doc) { if (!doc) return doc; const d = Object.assign({}, doc); delete d._id; delete d._openid; return d; }
+/* 未登录列表投影。只服务已发布酒店列表的一次 list，不改库、不改 get。
+   wx.cloud.callFunction 回包上限 1,048,576 字节。
+   保留：id、name、cover、stars、score、area、regionLevel1、regionCatId、areaCatId、online、
+   facilities 前 3 项（列表 tags）。cover / online 始终带上。
+   不带：rooms、intro、第 4 项起的设施、album、envImg、roomImg、prices、detailHtml。
+   详情走 get。若生产函数其余逻辑与本仓库不一致，只替换本函数，不要整文件覆盖。 */
+function liteHotel(h) {
+  if (!h || typeof h !== 'object') return h;
+  return {
+    id: h.id == null ? '' : h.id,
+    name: h.name == null ? '' : h.name,
+    cover: h.cover == null ? '' : h.cover,
+    stars: (h.stars == null || h.stars === '') ? 0 : h.stars,
+    score: (h.score == null || h.score === '') ? 0 : h.score,
+    area: h.area == null ? '' : h.area,
+    regionLevel1: h.regionLevel1 == null ? '' : h.regionLevel1,
+    regionCatId: h.regionCatId == null ? '' : h.regionCatId,
+    areaCatId: h.areaCatId == null ? '' : h.areaCatId,
+    online: h.online !== false,
+    facilities: Array.isArray(h.facilities) ? h.facilities.slice(0, 3) : []
+  };
+}
 async function findBiz(id) { if (!id) return null; const r = await db.collection(COLL).where({ id }).limit(1).get(); return (r.data && r.data[0]) || null; }
 async function listAll(coll, where) {
   const out = [];
@@ -536,7 +558,11 @@ exports.main = async (event) => {
   if (!action) return { code: 400, msg: '参数缺失：action必填' };
   try {
     if (action === 'list') {
-      return { code: 200, data: (await listAll(COLL)).map(strip) };
+      const all = (await listAll(COLL)).map(strip);
+      /* 小程序 wx.cloud.callFunction 回包上限 1MB：无 token（小程序端）或显式 lite 时返回精简字段；
+         详情页走 get 拿完整数据。后台（带 token 走 HTTP 网关）仍返回全量。 */
+      if (event.lite || (!token && !event.full)) return { code: 200, data: all.map(liteHotel) };
+      return { code: 200, data: all };
     }
     if (action === 'get') {
       const f = await findBiz(id);
