@@ -68,6 +68,20 @@
   background: #EDE5D6;
 }
 
+.mt-copy-btn {
+  position: absolute;
+  top: 22rpx;
+  right: 168rpx;
+  z-index: 2;
+  padding: 9rpx 26rpx;
+  font-size: 22rpx;
+  letter-spacing: 3rpx;
+  color: #8A7152;
+  background: rgba(252, 249, 241, 0.9);
+  border: 1rpx solid rgba(138, 113, 82, 0.45);
+  border-radius: 999rpx;
+}
+
 .mt-del-btn {
   position: absolute;
   top: 22rpx;

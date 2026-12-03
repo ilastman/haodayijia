@@ -394,7 +394,8 @@ const api = {
           promoImgs: Array.isArray(p.promoImgs) ? p.promoImgs.slice(0, 2) : [],
           scenicSnaps: (Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).filter(x => x && x.id).slice(0, 20),
           packageSelections: Array.isArray(p.packageSelections) ? p.packageSelections : [],
-          hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10)
+          hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10),
+          dayTitle: p.dayTitle || ''
         }))
         : (t.plan ? [{ scenicIds: [], hotelId: '', altHotelIds: [], note: t.plan, roomType: '', roomQty: 1, promoImgs: [], scenicSnaps: [], hotelSnaps: [] }] : []),
       savedAt: t.createTime || '',
@@ -411,7 +412,19 @@ const api = {
     } catch (e) { return false; }
   },
 
-  // 分享打开的行程。不含内部核算 quote。
+  // 把分享中的行程或自己的行程复制成新 id。失败时带上 code，便于区分未登录。
+  async copyTrip(id) {
+    if (!id) return { code: 400, trip: null };
+    try {
+      const res = await cloud.callFunction('userTripCRUD', { action: 'copy', id });
+      if (res && res.code === 200 && res.data && res.data.id) return { code: 200, trip: res.data };
+      return { code: (res && res.code) || 500, trip: null, msg: (res && res.msg) || '' };
+    } catch (e) {
+      return { code: 500, trip: null };
+    }
+  },
+
+  // 分享打开的行程。不含内部核算 quote。mine 表示当前用户是不是原件主人。
   async getPublicTrip(id) {
     if (!id) return null;
     const t = await call('userTripCRUD', { action: 'getPublic', id });

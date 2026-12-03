@@ -261,6 +261,14 @@
   color: #3D362A;
 }
 
+.cp-viewonly {
+  margin: 28rpx 40rpx 0;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #9E9886;
+  text-align: center;
+}
+
 /* 底部按钮 */
 .cp-bottom {
   display: flex;
