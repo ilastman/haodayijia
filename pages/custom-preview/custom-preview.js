@@ -8,6 +8,7 @@ const cloud = require('../../utils/cloud');
 const wb = require('../../utils/workbench');
 const { ph } = require('../../utils/util');
 const share = require('../../utils/share');
+const tripCopy = require('../../utils/trip-copy');
 
 const MAX_DAYS = 15;
 const MAX_TILES = 4;
@@ -156,6 +157,10 @@ Page(share.install({
     dayList: [],
     heroTitle: '',
     fromList: false,
+    readOnly: false,
+    canEdit: true,
+    sharePending: false,
+    sourceTripId: '',
     editingId: '',
     infoTags: [],
     overallTips: [],
@@ -189,7 +194,9 @@ Page(share.install({
       base = trips.filter(t => t.id === query.trip)[0] || null;
       fromList = true;
     }
-    const saved = wx.getStorageSync('lastCustomPlan') || {};
+    const openedShared = !!query.trip;
+    const localHit = !!(openedShared && base);
+    const saved = openedShared ? {} : (wx.getStorageSync('lastCustomPlan') || {});
     const days = Math.min(MAX_DAYS, Math.max(1, parseInt(query.days, 10) || (base && base.days) || saved.days || 3));
     const plans = (((base && base.plans) || (saved.plans || [])).slice()).slice(0, days);
     while (plans.length < days) plans.push({ scenicIds: [], hotelId: '', altHotelIds: [], note: '', roomType: '', roomQty: 1, promoImgs: [] });
@@ -257,7 +264,11 @@ Page(share.install({
       dayList: plans.map((p, i) => this.buildDay(p, i, days)),
       heroTitle,
       fromList,
-      editingId: fromList ? (query.trip || '') : editingId,
+      readOnly: openedShared && !localHit,
+      canEdit: !openedShared,
+      sharePending: openedShared,
+      sourceTripId: openedShared ? (query.trip || '') : '',
+      editingId: (openedShared && !localHit) ? '' : (fromList ? (query.trip || '') : editingId),
       audience,
       pace,
       clauses,
@@ -268,10 +279,14 @@ Page(share.install({
       internalView: null
     });
     this.refreshQuote();
-    if (query.trip && !base) this.loadShared(query.trip);
-    else {
+    if (query.trip) {
+      this._localTripHit = localHit;
+      this.loadShared(query.trip);
+    }
+    if (!query.trip || localHit) {
       this.fillCarSnap();
       this.fillMissingSnaps(this._plans).then(ps => {
+        if (this.data.readOnly && this.data.sourceTripId && this.data.sourceTripId !== (this.data.editingId || '')) return;
         this._plans = ps;
         this.setData({ heroTiles: this.buildHero(ps), dayList: ps.map((p, i) => this.buildDay(p, i, this.data.days)), overallTips: buildOverallTips(ps) });
       }).catch(() => {});
@@ -283,8 +298,29 @@ Page(share.install({
   async loadShared(id) {
     let trip = null;
     try { trip = await api.getPublicTrip(id); } catch (e) { trip = null; }
-    if (!trip || !trip.id) return;
+    if (this.data.sourceTripId && String(this.data.sourceTripId) !== String(id)) return;
+    if (!trip || !trip.id) {
+      this.setData({
+        sharePending: false,
+        canEdit: !!this._localTripHit,
+        readOnly: !this._localTripHit
+      });
+      return;
+    }
+    /* 云端明确 mine:false 才是客人。旧云函数没这个字段时，本地已有的仍按自己的行程编辑。 */
+    const mine = trip.mine === true || (trip.mine !== false && this._localTripHit);
     this._shareReadyId = trip.id;
+    if (mine && this._localTripHit) {
+      this.setData({
+        readOnly: false,
+        canEdit: true,
+        sharePending: false,
+        fromList: true,
+        editingId: trip.id,
+        sourceTripId: trip.id
+      });
+      return;
+    }
     const plans = (Array.isArray(trip.plans) ? trip.plans : []).slice();
     const days = Math.min(MAX_DAYS, Math.max(1, parseInt(trip.days, 10) || plans.length || 1));
     while (plans.length < days) plans.push({ scenicIds: [], hotelId: '', altHotelIds: [], note: '', roomType: '', roomQty: 1, promoImgs: [] });
@@ -328,7 +364,11 @@ Page(share.install({
       heroTiles: this.buildHero(this._plans),
       dayList: this._plans.map((p, i) => this.buildDay(p, i, days)),
       fromList: true,
-      editingId: trip.id,
+      readOnly: !mine,
+      canEdit: !!mine,
+      sharePending: false,
+      sourceTripId: trip.id,
+      editingId: mine ? trip.id : '',
       audience: trip.audience || '',
       pace: trip.pace || '',
       clauses: clause.normalizeClauses(trip.clauses),
@@ -430,6 +470,7 @@ Page(share.install({
   },
 
   goEdit() {
+    if (this.data.readOnly || !this.data.canEdit) return;
     const draft = this.draftBody();
     wx.setStorageSync('lastCustomPlan', draft);
     const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : [];
@@ -490,6 +531,7 @@ Page(share.install({
       people: (parseInt(this.data.adults, 10) || 0) + (parseInt(this.data.children, 10) || 0),
       carCost: 0
     });
+    if (this.data.readOnly) return;
     this.setData({
       isStaff: true,
       internalView: quote.annotateQuote(internal, this.data.adults, this.data.children)
@@ -513,6 +555,7 @@ Page(share.install({
   },
 
   onRight() {
+    if (this.data.readOnly) { this.copyIntoMine(); return; }
     if (this.data.fromList) this.goEdit();
     else this.saveToMine();
   },
@@ -569,8 +612,40 @@ Page(share.install({
     wx.navigateTo({ url: '/pages/hotel-detail/hotel-detail?id=' + e.currentTarget.dataset.id });
   },
 
+  async copyIntoMine() {
+    if (this._copying || !this.data.readOnly) return;
+    const sourceId = this._shareReadyId || this.data.sourceTripId || '';
+    if (!sourceId) {
+      wx.showToast({ title: copy.customPreview.copyFail, icon: 'none' });
+      return;
+    }
+    this._copying = true;
+    wx.showLoading({ title: '保存中', mask: true });
+    try {
+      const res = await api.copyTrip(sourceId);
+      const trip = res && res.trip;
+      if (!trip || !trip.id || trip.id === sourceId) {
+        wx.hideLoading();
+        wx.showToast({
+          title: res && res.code === 403 ? copy.customPreview.copyNeedLogin : copy.customPreview.copyFail,
+          icon: 'none'
+        });
+        return;
+      }
+      tripCopy.rememberTrip(trip);
+      wx.hideLoading();
+      wx.showToast({ title: copy.customPreview.saveSuccess, icon: 'none' });
+    } catch (e) {
+      wx.hideLoading();
+      wx.showToast({ title: copy.customPreview.copyFail, icon: 'none' });
+    } finally {
+      this._copying = false;
+    }
+  },
+
   saveToMine(opts) {
     const silent = !!(opts && opts.silent === true);
+    if (this.data.readOnly) return;
     if (this._saving) return;
     this._saving = true;
     try {
@@ -614,7 +689,8 @@ Page(share.install({
         hotelBookings: quote.bookingsOf(p),
         promoImgs: gallery.clipPromo(p.promoImgs),
         scenicSnaps: (Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).filter(x => x && x.id).slice(0, 20),
-        hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10)
+        hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10),
+        dayTitle: p.dayTitle || ''
       })),
       savedAt: TIME_STAMP
     };

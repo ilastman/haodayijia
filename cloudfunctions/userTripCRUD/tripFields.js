@@ -87,4 +87,50 @@ function toPublicTrip(doc) {
   return d;
 }
 
-module.exports = { packStoredCarUse, packCarPackages, packCarSnap, publicCarPackages, toPublicTrip, CAR_OFFSET_MAX };
+/* 同一业务 id 有多条时，最早创建的那条才是分享链接指向的原件。 */
+function pickOriginal(rows) {
+  const list = (rows || []).filter(r => r && typeof r === 'object');
+  if (!list.length) return null;
+  return list.slice().sort((a, b) => {
+    const ta = Number(a.createTime) || Number(a.savedAt) || 0;
+    const tb = Number(b.createTime) || Number(b.savedAt) || 0;
+    if (ta !== tb) return ta - tb;
+    return String(a._id || '').localeCompare(String(b._id || ''));
+  })[0];
+}
+
+/* 只能更新自己的行程。别人的 id 直接拒绝，不再另存一条同 id 记录。 */
+function saveDecision(rows, openid) {
+  const list = rows || [];
+  const mine = list.filter(r => r && r.openid && r.openid === openid);
+  if (mine.length) return { op: 'update', row: pickOriginal(mine) };
+  if (list.length) return { op: 'reject' };
+  return { op: 'create', row: null };
+}
+
+function copyTitle(title) {
+  const base = String(title || '').trim() || '我的专属行程';
+  return (base + ' 副本').slice(0, 60);
+}
+
+/* 独立副本：新 id、新主人。客人复制时去掉内部金额和员工备注，原件字段原样保留（含 dayTitle）。 */
+function buildCopy(src, opt) {
+  const now = opt.now || Date.now();
+  const base = opt.asOwner ? Object.assign({}, src || {}) : toPublicTrip(src || {});
+  const d = JSON.parse(JSON.stringify(base));
+  delete d._id;
+  delete d._openid;
+  delete d.mine;
+  d.openid = opt.openid;
+  d.id = opt.newId;
+  d.title = copyTitle(d.title);
+  d.createTime = now;
+  d.updatedAt = now;
+  d.status = '';
+  return d;
+}
+
+module.exports = {
+  packStoredCarUse, packCarPackages, packCarSnap, publicCarPackages, toPublicTrip, CAR_OFFSET_MAX,
+  pickOriginal, saveDecision, copyTitle, buildCopy
+};

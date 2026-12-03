@@ -40,7 +40,8 @@ function normalizePlans(v, days) {
     promoImgs: gallery.clipPromo(p && p.promoImgs),
     scenicSnaps: (p && Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).slice(),
     hotelSnaps: (p && Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).slice(),
-    packageSelections: normalizePackageSelections(p && p.packageSelections, (p && p.scenicIds) || [])
+    packageSelections: normalizePackageSelections(p && p.packageSelections, (p && p.scenicIds) || []),
+    dayTitle: (p && p.dayTitle) || ''
   }));
   while (out.length < n) out.push(emptyPlan());
   return out;

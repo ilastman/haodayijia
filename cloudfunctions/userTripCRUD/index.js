@@ -5,19 +5,25 @@ const cloud = require('wx-server-sdk');
  * 功能：用户行程查询 / 保存（小程序「我的行程」）
  * 字段（与本地 admin SEED.userTrip 对齐）：
  *   { id, openid, nickname, avatar, title, days, cover, plan, plans, date, adults, children, guestAdultPrice, guestChildPrice, guestQuote, quote, status, createTime, updatedAt }
- * 权限：list/remove 需管理员 token；myTrips/save 取 WX openid
+ * 权限：list/remove 需管理员 token；myTrips/save/copy 取 WX openid。save 不能改别人的行程
  */
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = cloud.database();
 const { verifyAdminToken, resolveStaff } = require('./auth');
-const { packStoredCarUse, packCarPackages, packCarSnap, toPublicTrip } = require('./tripFields');
+const { packStoredCarUse, packCarPackages, packCarSnap, toPublicTrip, pickOriginal, saveDecision, buildCopy } = require('./tripFields');
 const COLL = 'userTrip';
 
 async function isAdmin(token) { return !!(await verifyAdminToken(token)); }
 function strip(doc) { if (!doc) return doc; const d = Object.assign({}, doc); delete d._id; delete d._openid; return d; }
 async function findBiz(id) { if (!id) return null; const r = await db.collection(COLL).where({ id }).limit(1).get(); return (r.data && r.data[0]) || null; }
+async function listByBizId(id) {
+  if (!id) return [];
+  const r = await db.collection(COLL).where({ id }).limit(20).get();
+  return (r && r.data) || [];
+}
 function genId() { return 'trip' + Date.now(); }
+function genCopyId() { return 'trip' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
 exports.main = async (event) => {
   const { action, token, id, ids, data } = event || {};
@@ -54,7 +60,8 @@ exports.main = async (event) => {
         packageSelections: Array.isArray(p.packageSelections) ? p.packageSelections : [],
         promoImgs: (Array.isArray(p.promoImgs) ? p.promoImgs : []).map(x => String(x || '').trim()).filter(Boolean).slice(0, 2),
         scenicSnaps: (Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).filter(x => x && x.id).slice(0, 20),
-        hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10)
+        hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10),
+        dayTitle: p.dayTitle ? String(p.dayTitle).slice(0, 40) : ''
       })) : null;
       const plan = d.plan || (plans ? plans.map(p => p.note || '').filter(Boolean).join('\n') : '');
       const doc = {
@@ -105,9 +112,10 @@ exports.main = async (event) => {
         if (carSnap) doc.carSnap = carSnap;
       }
 
-      const exist = await db.collection(COLL).where({ openid: OPENID, id: doc.id }).limit(1).get();
-      if (exist.data && exist.data.length) {
-        await db.collection(COLL).doc(exist.data[0]._id).update({ data: doc });
+      const decision = saveDecision(await listByBizId(doc.id), OPENID);
+      if (decision.op === 'reject') return { code: 403, msg: '不能修改他人的行程' };
+      if (decision.op === 'update') {
+        await db.collection(COLL).doc(decision.row._id).update({ data: doc });
         return { code: 200, msg: '更新成功', data: { id: doc.id } };
       }
       const r = await db.collection(COLL).add({ data: doc });
@@ -143,11 +151,34 @@ exports.main = async (event) => {
       return { code: 200, msg: 'ok', data: { removed: n } };
     }
 
-    /* ---------- 分享页：按 id 读取，去掉内部核算 ---------- */
+    /* ---------- 分享页：按 id 读取原件的最新内容，去掉内部核算 ---------- */
     if (action === 'getPublic') {
-      const f = await findBiz(id);
+      const f = pickOriginal(await listByBizId(id));
       if (!f) return { code: 404, msg: '行程不存在' };
-      return { code: 200, data: toPublicTrip(strip(f)) };
+      const { OPENID } = cloud.getWXContext();
+      const pub = toPublicTrip(strip(f));
+      pub.mine = !!(OPENID && f.openid && f.openid === OPENID);
+      return { code: 200, data: pub };
+    }
+
+    /* ---------- 复制成自己的新行程（新 id，不改原件） ---------- */
+    if (action === 'copy') {
+      const { OPENID } = cloud.getWXContext();
+      if (!OPENID) return { code: 403, msg: '无法获取openid' };
+      const sourceId = id || (data && data.id) || '';
+      const src = pickOriginal(await listByBizId(sourceId));
+      if (!src) return { code: 404, msg: '行程不存在' };
+      const doc = buildCopy(src, {
+        openid: OPENID,
+        newId: genCopyId(),
+        now: Date.now(),
+        asOwner: src.openid === OPENID
+      });
+      await db.collection(COLL).add({ data: doc });
+      const out = strip(doc);
+      delete out.openid;
+      out.mine = true;
+      return { code: 200, msg: '已复制', data: out };
     }
 
     /* ---------- 管理端：改人数 / 标题等（生成后仍可改） ---------- */

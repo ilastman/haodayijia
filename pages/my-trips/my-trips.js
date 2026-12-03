@@ -4,6 +4,7 @@ const quote = require('../../utils/quote');
 const { ph } = require('../../utils/util');
 const workbench = require('../../utils/workbench');
 const share = require('../../utils/share');
+const tripCopy = require('../../utils/trip-copy');
 
 Page(share.install({
   data: {
@@ -150,6 +151,40 @@ Page(share.install({
 
   onDeleteTap(e) {
     this.openDel(e.currentTarget.dataset.id);
+  },
+
+  async onCopyTap(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id || this._copying) return;
+    this._copying = true;
+    wx.showLoading({ title: '复制中', mask: true });
+    try {
+      const res = await api.copyTrip(id);
+      let trip = res && res.trip;
+      if (!trip && res && res.code === 404) {
+        const local = (wx.getStorageSync('myTrips') || []).filter(t => t && t.id === id)[0];
+        if (local) {
+          trip = tripCopy.cloneLocalTrip(local);
+          api.saveTrip(trip).catch(() => {});
+        }
+      }
+      if (!trip || !trip.id || trip.id === id) {
+        wx.hideLoading();
+        wx.showToast({
+          title: res && res.code === 403 ? copy.myTrips.copyNeedLogin : copy.myTrips.copyFail,
+          icon: 'none'
+        });
+        return;
+      }
+      this.reload(tripCopy.rememberTrip(trip));
+      wx.hideLoading();
+      wx.showToast({ title: copy.myTrips.copySuccess, icon: 'none' });
+    } catch (err) {
+      wx.hideLoading();
+      wx.showToast({ title: copy.myTrips.copyFail, icon: 'none' });
+    } finally {
+      this._copying = false;
+    }
   },
 
   openDel(id) {
