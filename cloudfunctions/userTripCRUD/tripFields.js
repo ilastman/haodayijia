@@ -68,7 +68,44 @@ function publicCarPackages(raw) {
   }));
 }
 
-/* 分享读取：去掉内部金额和员工备注，保留计费日、车辆说明和套票名称。 */
+/*
+ * 对客三价协议，与 utils/quote.js 的 packGuestPrices 一致。
+ * 显式 0 要留下。缺字段、空字符串、null、非数字都不写成 0。
+ * 不把总价抄进成人价或儿童价，也不按人数重算。
+ * 调用方更新文档时不要补上这三个字段的 0：云数据库 update 会留下没写到的字段。
+ */
+function guestPriceOrNull(v) {
+  if (v == null || typeof v === 'boolean') return null;
+  const s = typeof v === 'number' ? String(v) : String(v).trim();
+  if (!s || !/^\d+(\.\d*)?$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+function packGuestPrices(src) {
+  const s = (src && typeof src === 'object' && !Array.isArray(src)) ? src : {};
+  const one = (key) => (Object.prototype.hasOwnProperty.call(s, key) ? guestPriceOrNull(s[key]) : null);
+  const out = {};
+  const adult = one('guestAdultPrice');
+  const child = one('guestChildPrice');
+  const total = one('guestQuote');
+  if (adult != null) out.guestAdultPrice = adult;
+  if (child != null) out.guestChildPrice = child;
+  if (total != null) out.guestQuote = total;
+  return out;
+}
+
+function writeGuestPrices(d) {
+  const packed = packGuestPrices(d);
+  delete d.guestAdultPrice;
+  delete d.guestChildPrice;
+  delete d.guestQuote;
+  Object.assign(d, packed);
+  return d;
+}
+
+/* 分享读取：去掉内部金额和员工备注，保留计费日、车辆说明、套票名称和对客三价。 */
 function toPublicTrip(doc) {
   const d = Object.assign({}, doc || {});
   delete d._id;
@@ -84,7 +121,7 @@ function toPublicTrip(doc) {
   const pkgs = publicCarPackages(d.carPackageSelections);
   if (pkgs) d.carPackageSelections = pkgs;
   else delete d.carPackageSelections;
-  return d;
+  return writeGuestPrices(d);
 }
 
 /* 同一业务 id 有多条时，最早创建的那条才是分享链接指向的原件。 */
@@ -127,10 +164,10 @@ function buildCopy(src, opt) {
   d.createTime = now;
   d.updatedAt = now;
   d.status = '';
-  return d;
+  return writeGuestPrices(d);
 }
 
 module.exports = {
   packStoredCarUse, packCarPackages, packCarSnap, publicCarPackages, toPublicTrip, CAR_OFFSET_MAX,
-  pickOriginal, saveDecision, copyTitle, buildCopy
+  pickOriginal, saveDecision, copyTitle, buildCopy, packGuestPrices, writeGuestPrices
 };
