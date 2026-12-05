@@ -11,7 +11,7 @@ const cloud = require('wx-server-sdk');
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = cloud.database();
 const { verifyAdminToken, resolveStaff } = require('./auth');
-const { packStoredCarUse, packCarPackages, packCarSnap, toPublicTrip, pickOriginal, saveDecision, buildCopy } = require('./tripFields');
+const { packStoredCarUse, packCarPackages, packCarSnap, toPublicTrip, pickOriginal, saveDecision, buildCopy, packGuestPrices } = require('./tripFields');
 const COLL = 'userTrip';
 
 async function isAdmin(token) { return !!(await verifyAdminToken(token)); }
@@ -78,9 +78,6 @@ exports.main = async (event) => {
         adults: isNaN(parseInt(d.adults, 10)) ? 2 : Math.max(1, parseInt(d.adults, 10)),
         children: isNaN(parseInt(d.children, 10)) ? 0 : Math.max(0, parseInt(d.children, 10)),
         guestName: String(d.guestName || '').trim().slice(0, 20),
-        guestAdultPrice: Math.max(0, Number(d.guestAdultPrice) || 0),
-        guestChildPrice: Math.max(0, Number(d.guestChildPrice) || 0),
-        guestQuote: Math.max(0, Number(d.guestQuote) || 0), /* 对客总价 */
         audience: String(d.audience || '').trim().slice(0, 24),
         pace: String(d.pace || '').trim().slice(0, 24),
         clauses: (d.clauses && typeof d.clauses === 'object') ? d.clauses : null,
@@ -95,6 +92,11 @@ exports.main = async (event) => {
       };
       if (plans) doc.plans = plans;
       if (d.staffRemark !== undefined) doc.staffRemark = String(d.staffRemark || '').slice(0, 500);
+      /*
+       * 对客三价：缺字段不写 0，显式 0 保留。不把总价抄进单价，不按人数重算。
+       * 更新时更新包里没有的价格字段保持库内原值。线上函数要另行部署后才按这个协议执行。
+       */
+      Object.assign(doc, packGuestPrices(d));
       /* 没带计费日字段时不写，避免旧客户端把已保存的删减覆盖掉 */
       const carUse = packStoredCarUse(d);
       if (carUse) {
@@ -193,9 +195,8 @@ exports.main = async (event) => {
       if (d.adults !== undefined) patch.adults = Math.max(1, parseInt(d.adults, 10) || 1);
       if (d.children !== undefined) patch.children = Math.max(0, parseInt(d.children, 10) || 0);
       if (d.guestName !== undefined) patch.guestName = String(d.guestName || '').trim().slice(0, 20);
-      if (d.guestAdultPrice !== undefined) patch.guestAdultPrice = Math.max(0, Number(d.guestAdultPrice) || 0);
-      if (d.guestChildPrice !== undefined) patch.guestChildPrice = Math.max(0, Number(d.guestChildPrice) || 0);
-      if (d.guestQuote !== undefined) patch.guestQuote = Math.max(0, Number(d.guestQuote) || 0);
+      /* 管理端同样：空串不把单价改成 0，显式 0 才写成 0。 */
+      Object.assign(patch, packGuestPrices(d));
       if (d.quote && typeof d.quote === 'object') {
         patch.quote = {
           hotel: Number(d.quote.hotel) || 0,

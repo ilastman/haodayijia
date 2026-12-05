@@ -11,6 +11,7 @@ const carFilter = require('../../utils/carFilter');
 const { isValidPhone, addConsultRecord, ph } = require('../../utils/util');
 const { allowCollect } = require('../../utils/consent');
 const share = require('../../utils/share');
+const tripCopy = require('../../utils/trip-copy');
 
 const MAX_DAYS = 15;
 const MIN_DAYS = 1;
@@ -415,6 +416,7 @@ Page(share.install({
   },
 
   prefillTrip(t) {
+    this._guestPriceDirty = false;
     const max = Math.min(MAX_DAYS, Math.max(MIN_DAYS, parseInt(t.days, 10) || 3));
     const plans = normalizePlans(t.plans, max);
     const preset = [3, 5, 7].indexOf(max) > -1;
@@ -466,6 +468,32 @@ Page(share.install({
     });
     this.rebuildTabs();
     this.syncPlan();
+    if (t && t.id) this.reconcileGuestPrices(t.id);
+  },
+
+  /* 编辑自己的行程时，云端完整三价盖过本地缺的或跳过的单价。已经手改则不再覆盖。 */
+  async reconcileGuestPrices(id) {
+    if (!id || this._guestPriceDirty) return;
+    let trip = null;
+    try { trip = await api.getPublicTrip(id); } catch (e) { trip = null; }
+    if (!trip || trip.mine !== true || this._guestPriceDirty) return;
+    if (String(this.data.editingTripId || '') !== String(id)) return;
+    const current = {
+      guestAdultPrice: this.data.guestAdultPrice,
+      guestChildPrice: this.data.guestChildPrice,
+      guestQuote: this.data.guestQuote
+    };
+    const merged = quote.mergeGuestPrices(current, trip);
+    if (!merged.changed || this._guestPriceDirty) return;
+    const patch = quote.guestPricePatch(merged.trip, this.data.adults, this.data.children);
+    this.setData({
+      guestAdultPrice: patch.guestAdultPrice,
+      guestChildPrice: patch.guestChildPrice,
+      guestQuote: patch.guestQuote,
+      guestTotalText: patch.guestTotalText,
+      guestTotalNote: patch.guestTotalNote
+    });
+    try { tripCopy.syncGuestPrices(id, trip); } catch (e) { /* 缓存写失败不影响当前编辑 */ }
   },
 
   prefillShare(share) {
@@ -583,11 +611,13 @@ Page(share.install({
       carUseCustom: carPacked.carUseCustom,
       carUseOffsets: carPacked.carUseOffsets,
       guestName: this.data.guestName || '',
-      guestAdultPrice: this.data.guestAdultPrice || '',
-      guestChildPrice: this.data.guestChildPrice || '',
-      guestQuote: this.data.guestQuote || '',
       quote: this.quoteSnapshot()
     };
+    Object.assign(record, quote.packGuestPrices({
+      guestAdultPrice: this.data.guestAdultPrice,
+      guestChildPrice: this.data.guestChildPrice,
+      guestQuote: this.data.guestQuote
+    }));
     wx.setStorageSync('lastCustomPlan', record);
     this.rememberCarUse(record.id, carPacked);
     this.mergeLocalTripCar(record.id, carPacked);
@@ -681,6 +711,7 @@ Page(share.install({
   },
 
   onAdult(e) {
+    this._guestPriceDirty = true;
     const next = this.data.adults + (String(e.currentTarget.dataset.d) === '+' ? 1 : -1);
     if (next < 1 || next > 99) return;
     this.setData({ adults: next });
@@ -689,6 +720,7 @@ Page(share.install({
   },
 
   onChild(e) {
+    this._guestPriceDirty = true;
     const next = this.data.children + (String(e.currentTarget.dataset.d) === '+' ? 1 : -1);
     if (next < 0 || next > 20) return;
     this.setData({ children: next });
@@ -696,32 +728,14 @@ Page(share.install({
     this.calcInternal();
   },
 
-  /* 旧每人报价 → 成人/儿童同价；新字段优先。返回字符串字段便于 input 回显。 */
+  /* 回显已有三价。缺单价保持空白，不用总价去填。 */
   normalizeGuestPrices(src) {
-    const s = src || {};
-    const adults = Math.max(0, parseInt(s.adults != null ? s.adults : this.data.adults, 10) || 0);
-    const children = Math.max(0, parseInt(s.children != null ? s.children : this.data.children, 10) || 0);
-    const hasSplitKeys = Object.prototype.hasOwnProperty.call(s, 'guestAdultPrice')
-      || Object.prototype.hasOwnProperty.call(s, 'guestChildPrice');
-    const clean = (v) => {
-      if (v == null || v === '') return '';
-      return String(v).replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
+    const view = quote.guestPricePatch(src, src && src.adults, src && src.children);
+    return {
+      guestAdultPrice: view.guestAdultPrice,
+      guestChildPrice: view.guestChildPrice,
+      guestQuote: view.guestQuote
     };
-    let ap = clean(s.guestAdultPrice);
-    let cp = clean(s.guestChildPrice);
-    let total = clean(s.guestQuote);
-    if (!hasSplitKeys && total !== '' && Number(total) > 0) {
-      /* 旧版：guestQuote 是每人价，拆成成人/儿童同价并算出总价 */
-      const unit = Number(total);
-      ap = String(unit);
-      cp = String(unit);
-      const auto = quote.calcGuestTotal(unit, unit, adults, children);
-      total = auto > 0 ? String(auto) : '';
-    } else if (total === '' && (ap !== '' || cp !== '')) {
-      const auto = quote.calcGuestTotal(ap, cp, adults, children);
-      total = auto > 0 ? String(auto) : '';
-    }
-    return { guestAdultPrice: ap, guestChildPrice: cp, guestQuote: total };
   },
 
   refreshGuestTotal(patch) {
@@ -999,18 +1013,21 @@ Page(share.install({
   },
 
   onGuestAdultPrice(e) {
+    this._guestPriceDirty = true;
     const v = this._digitPrice(e);
     this.setData({ guestAdultPrice: v });
     this.refreshGuestTotal({ guestAdultPrice: v }); /* 改单价重算总价 */
   },
 
   onGuestChildPrice(e) {
+    this._guestPriceDirty = true;
     const v = this._digitPrice(e);
     this.setData({ guestChildPrice: v });
     this.refreshGuestTotal({ guestChildPrice: v }); /* 改单价重算总价 */
   },
 
   onGuestQuote(e) {
+    this._guestPriceDirty = true;
     const v = this._digitPrice(e);
     this.setData({ guestQuote: v });
     this.refreshGuestTotal({ guestQuote: v, keepTotal: true }); /* 手改总价，不因单价回写 */

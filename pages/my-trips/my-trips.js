@@ -45,12 +45,15 @@ Page(share.install({
       cloudTrips.filter(t => deleted.indexOf(t.id) > -1).forEach(t => this.removeCloud(t.id));
       /* 云端员工备注回填本地（本地无备注时） */
       let touched = false;
-      local.forEach(t => {
+      local.forEach((t, i) => {
         const ct = cloudTrips.filter(x => x.id === t.id)[0];
         if (!ct) return;
         if (ct.staffRemark && !t.staffRemark) { t.staffRemark = ct.staffRemark; touched = true; }
         /* 本地旧缓存没有计费日时，用云端删减补上 */
         if (quote.carryMissingCarUse(t, ct)) touched = true;
+        /* 云端三条价都在时，盖过本地缺的或跳过的单价。不改行程正文。 */
+        const priceMerge = quote.mergeGuestPrices(t, ct);
+        if (priceMerge.changed) { local[i] = priceMerge.trip; touched = true; }
       });
       if (touched && !missing.length) { wx.setStorageSync('myTrips', local); this.reload(local); }
       if (missing.length) {
@@ -80,21 +83,7 @@ Page(share.install({
         id: t.id,
         cover: t.cover || ph(t.title || '我的专属行程', 640, 420),
         name: t.title || ('我的专属呼伦贝尔' + (t.days || 3) + '日行程'),
-        guestQuoteText: (function () {
-          const ap = Number(t.guestAdultPrice) || 0;
-          const cp = Number(t.guestChildPrice) || 0;
-          const total = Number(t.guestQuote) || 0;
-          const parts = [];
-          if (ap > 0) parts.push('成人¥' + ap);
-          if (cp > 0) parts.push('儿童¥' + cp);
-          if (total > 0) parts.push('总¥' + total);
-          else if (!parts.length && total > 0) parts.push('¥' + total);
-          /* 旧版仅有每人价 */
-          if (!ap && !cp && total > 0 && !Object.prototype.hasOwnProperty.call(t, 'guestAdultPrice')) {
-            return '¥' + total + '/人';
-          }
-          return parts.join(' · ');
-        })(),
+        guestQuoteText: quote.guestPricePatch(t, t.adults, t.children).listText,
         daysText: (t.days || 3) + copy.myTrips.daysUnit,
         brief: brief.join(' · '),
         staffRemark: t.staffRemark || '',

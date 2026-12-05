@@ -837,23 +837,156 @@ function moneyText(n) {
   return String(x);
 }
 
-/* 对客报价文案：优先成人价/儿童价；兼容旧版「每人报价」数字。不带内部核算。 */
-function guestQuoteText(opts) {
-  if (opts != null && typeof opts !== 'object') {
-    const n = num(opts);
-    if (!(n > 0)) return '';
-    return '¥' + moneyText(n) + '/人';
+/*
+ * 对客三价协议：成人单价、儿童单价、总价彼此独立。
+ * 显式 0 是价格；缺字段（无键、null、空字符串、非数字）不是 0。
+ * 缺单价时不把总价抄进单价，不按人数乘算，也不把猜出来的数写回。
+ * 只有总价时只保留、只展示总价。
+ * 云端三条都是数字（含 0）时视为可信三价，用来盖过本地缺的或错的单价；
+ * 云端不完整时只补本地缺的字段，不覆盖已有数字，也不凭总价编单价。
+ * 保存只写出有数字的字段。云函数 tripFields.packGuestPrices 用同一规则。
+ */
+const GUEST_PRICE_KEYS = ['guestAdultPrice', 'guestChildPrice', 'guestQuote'];
+
+function priceOrNull(v) {
+  if (v == null || typeof v === 'boolean') return null;
+  const s = typeof v === 'number' ? String(v) : String(v).trim();
+  if (!s || !/^\d+(\.\d*)?$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+function readGuestPrices(src) {
+  const s = (src && typeof src === 'object' && !Array.isArray(src)) ? src : {};
+  const one = (key) => (Object.prototype.hasOwnProperty.call(s, key) ? priceOrNull(s[key]) : null);
+  return { adult: one('guestAdultPrice'), child: one('guestChildPrice'), total: one('guestQuote') };
+}
+
+function packGuestPrices(src) {
+  const p = readGuestPrices(src);
+  const out = {};
+  if (p.adult != null) out.guestAdultPrice = p.adult;
+  if (p.child != null) out.guestChildPrice = p.child;
+  if (p.total != null) out.guestQuote = p.total;
+  return out;
+}
+
+function sameGuestPrices(a, b) {
+  const pa = readGuestPrices(a);
+  const pb = readGuestPrices(b);
+  return pa.adult === pb.adult && pa.child === pb.child && pa.total === pb.total;
+}
+
+function cloudGuestPricesComplete(src) {
+  const p = readGuestPrices(src);
+  return p.adult != null && p.child != null && p.total != null;
+}
+
+/* 只改三价。行程正文、dayTitle、车辆快照都不从 cloud 拷过来。 */
+function applyTrustedGuestPrices(local, cloud) {
+  const base = Object.assign({}, (local && typeof local === 'object' && !Array.isArray(local)) ? local : {});
+  if (!cloud || typeof cloud !== 'object' || Array.isArray(cloud)) return base;
+  const cloudPrices = readGuestPrices(cloud);
+  if (cloudPrices.adult != null && cloudPrices.child != null && cloudPrices.total != null) {
+    base.guestAdultPrice = cloudPrices.adult;
+    base.guestChildPrice = cloudPrices.child;
+    base.guestQuote = cloudPrices.total;
+    return base;
   }
-  const o = opts || {};
-  const ap = num(o.adultPrice != null ? o.adultPrice : o.guestAdultPrice);
-  const cp = num(o.childPrice != null ? o.childPrice : o.guestChildPrice);
-  const parts = [];
-  if (ap > 0) parts.push('成人¥' + moneyText(ap));
-  if (cp > 0) parts.push('儿童¥' + moneyText(cp));
-  if (parts.length) return parts.join(' · ');
-  const t = num(o.total != null ? o.total : (o.guestQuote != null ? o.guestQuote : o.guestTotalPrice));
-  if (t > 0) return '¥' + moneyText(t);
-  return '';
+  const localPrices = readGuestPrices(base);
+  if (localPrices.adult == null && cloudPrices.adult != null) base.guestAdultPrice = cloudPrices.adult;
+  if (localPrices.child == null && cloudPrices.child != null) base.guestChildPrice = cloudPrices.child;
+  if (localPrices.total == null && cloudPrices.total != null) base.guestQuote = cloudPrices.total;
+  return base;
+}
+
+function commitGuestPrices(trip, priced) {
+  const next = Object.assign({}, (trip && typeof trip === 'object' && !Array.isArray(trip)) ? trip : {});
+  GUEST_PRICE_KEYS.forEach(k => { delete next[k]; });
+  return Object.assign(next, packGuestPrices(priced || trip));
+}
+
+function mergeGuestPrices(local, cloud) {
+  const merged = applyTrustedGuestPrices(local, cloud);
+  if (sameGuestPrices(local, merged)) return { trip: local, changed: false };
+  return { trip: commitGuestPrices(local, merged), changed: true };
+}
+
+function guestPriceMeaningful(p) {
+  return (p.adult != null && p.adult > 0) || (p.child != null && p.child > 0) || (p.total != null && p.total > 0);
+}
+
+function guestPriceView(src, adults, children) {
+  const p = readGuestPrices(src);
+  const a = Math.max(0, parseInt(adults, 10) || 0);
+  const c = Math.max(0, parseInt(children, 10) || 0);
+  const meaningful = guestPriceMeaningful(p);
+  const showUnit = (value) => value != null && (value > 0 || meaningful);
+  const quoteParts = [];
+  const noteParts = [];
+  if (showUnit(p.adult)) {
+    quoteParts.push('成人¥' + moneyText(p.adult));
+    noteParts.push('成人 ¥' + moneyText(p.adult) + ' × ' + a);
+  }
+  if (showUnit(p.child)) {
+    quoteParts.push('儿童¥' + moneyText(p.child));
+    noteParts.push('儿童 ¥' + moneyText(p.child) + ' × ' + c);
+  }
+  const showTotal = p.total != null && (p.total > 0 || meaningful);
+  const listParts = quoteParts.slice();
+  if (showTotal) listParts.push('总¥' + moneyText(p.total));
+  return {
+    adult: p.adult,
+    child: p.child,
+    total: p.total,
+    guestAdultPrice: p.adult == null ? '' : moneyText(p.adult),
+    guestChildPrice: p.child == null ? '' : moneyText(p.child),
+    guestQuote: p.total == null ? '' : moneyText(p.total),
+    guestQuoteText: quoteParts.join(' · '),
+    guestTotalText: showTotal ? ('¥' + moneyText(p.total)) : '',
+    guestTotalNote: noteParts.join(' + '),
+    listText: listParts.join(' · ')
+  };
+}
+
+function guestPricePatch(src, adults, children) {
+  const view = guestPriceView(src, adults, children);
+  return {
+    guestAdultPrice: view.guestAdultPrice,
+    guestChildPrice: view.guestChildPrice,
+    guestQuote: view.guestQuote,
+    guestQuoteText: view.guestQuoteText,
+    guestTotalText: view.guestTotalText,
+    guestTotalNote: view.guestTotalNote,
+    listText: view.listText
+  };
+}
+
+function hasOwn(obj, key) {
+  return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/* 展示层兼容 adultPrice/total 这组别名。保存和缓存只认 guestAdultPrice 等三个字段。 */
+function canonicalGuestSource(opts) {
+  if (opts == null || typeof opts !== 'object') return { guestQuote: opts };
+  const src = {};
+  if (hasOwn(opts, 'guestAdultPrice') || hasOwn(opts, 'adultPrice')) {
+    src.guestAdultPrice = hasOwn(opts, 'guestAdultPrice') ? opts.guestAdultPrice : opts.adultPrice;
+  }
+  if (hasOwn(opts, 'guestChildPrice') || hasOwn(opts, 'childPrice')) {
+    src.guestChildPrice = hasOwn(opts, 'guestChildPrice') ? opts.guestChildPrice : opts.childPrice;
+  }
+  if (hasOwn(opts, 'guestQuote') || hasOwn(opts, 'total') || hasOwn(opts, 'guestTotalPrice')) {
+    src.guestQuote = hasOwn(opts, 'guestQuote') ? opts.guestQuote : (hasOwn(opts, 'total') ? opts.total : opts.guestTotalPrice);
+  }
+  return src;
+}
+
+/* 对客报价文案。缺单价时只留下总价，不再写成「¥总价/人」。 */
+function guestQuoteText(opts) {
+  const view = guestPriceView(canonicalGuestSource(opts), opts && opts.adults, opts && opts.children);
+  return view.guestQuoteText || view.guestTotalText;
 }
 
 /* 自动总价 = 成人价×成人数 + 儿童价×儿童数 */
@@ -866,65 +999,26 @@ function calcGuestTotal(adultPrice, childPrice, adults, children) {
 }
 
 /*
- * 客人详情页总价视图。
+ * 客人详情页三价视图。不把单个数字当成每人价去乘人数。
  * 新用法：guestTotalView({ adultPrice, childPrice, adults, children, total? })
- *   total 有值则用手改总价；否则按公式自动算。
- * 旧用法：guestTotalView(每人价, adults, children) —— 兼容历史数据。
+ * 只传一个数字时，这个数字是总价，不是每人价。
  */
 function guestTotalView(opts, adults, children) {
-  if (opts != null && typeof opts !== 'object') {
-    const unit = num(opts);
-    if (!(unit > 0)) return null;
-    const a = Math.max(0, parseInt(adults, 10) || 0);
-    const c = Math.max(0, parseInt(children, 10) || 0);
-    const people = a + c;
-    if (!people) return null;
-    const total = Math.round(unit * people * 100) / 100;
-    const unitText = moneyText(unit);
-    return {
-      unit,
-      adultPrice: unit,
-      childPrice: unit,
-      adults: a,
-      children: c,
-      people,
-      total,
-      autoTotal: total,
-      manual: false,
-      text: '¥' + unitText + '/人',
-      totalText: '¥' + moneyText(total),
-      note: '¥' + unitText + '/人 · ' + a + ' 成人 · ' + c + ' 儿童'
-    };
-  }
-  const o = opts || {};
-  const ap = num(o.adultPrice != null ? o.adultPrice : o.guestAdultPrice);
-  const cp = num(o.childPrice != null ? o.childPrice : o.guestChildPrice);
-  const a = Math.max(0, parseInt(o.adults != null ? o.adults : adults, 10) || 0);
-  const c = Math.max(0, parseInt(o.children != null ? o.children : children, 10) || 0);
-  const people = a + c;
-  const autoTotal = calcGuestTotal(ap, cp, a, c);
-  const hasManual = o.total != null && o.total !== '' && !Number.isNaN(Number(o.total));
-  const total = hasManual ? num(o.total) : autoTotal;
-  if (!(total > 0) && !(ap > 0) && !(cp > 0)) return null;
-  if (!people && !(total > 0)) return null;
-  const noteParts = [];
-  if (ap > 0 || a > 0) noteParts.push('成人 ¥' + moneyText(ap) + ' × ' + a);
-  if (cp > 0 || c > 0) noteParts.push('儿童 ¥' + moneyText(cp) + ' × ' + c);
-  const note = noteParts.length
-    ? noteParts.join(' + ') + (hasManual && Math.abs(total - autoTotal) > 1e-9 ? '（总价已手改）' : '')
-    : (a + ' 成人 · ' + c + ' 儿童');
+  const src = canonicalGuestSource(opts);
+  const a = (opts && typeof opts === 'object' && opts.adults != null) ? opts.adults : adults;
+  const c = (opts && typeof opts === 'object' && opts.children != null) ? opts.children : children;
+  const view = guestPriceView(src, a, c);
+  if (!view.guestQuoteText && !view.guestTotalText) return null;
   return {
-    adultPrice: ap,
-    childPrice: cp,
-    adults: a,
-    children: c,
-    people,
-    total,
-    autoTotal,
-    manual: !!(hasManual && Math.abs(total - autoTotal) > 1e-9),
-    text: guestQuoteText({ adultPrice: ap, childPrice: cp, total }),
-    totalText: total > 0 ? ('¥' + moneyText(total)) : '',
-    note
+    adultPrice: view.adult,
+    childPrice: view.child,
+    adults: Math.max(0, parseInt(a, 10) || 0),
+    children: Math.max(0, parseInt(c, 10) || 0),
+    total: view.total,
+    text: view.guestQuoteText || view.guestTotalText,
+    totalText: view.guestTotalText,
+    note: view.guestTotalNote,
+    manual: false
   };
 }
 
@@ -958,5 +1052,7 @@ module.exports = {
   carUseAfterToggle, droppedCarDays,
   carUseDayViews, publicSharePayload, resolveCarOffsets,
   deriveDays, calcQuote, publicHotelQuote, annotateQuote,
-  shareTitle, tripPlace, guestQuoteText, guestTotalView, calcGuestTotal
+  shareTitle, tripPlace, guestQuoteText, guestTotalView, calcGuestTotal,
+  readGuestPrices, packGuestPrices, sameGuestPrices, cloudGuestPricesComplete,
+  applyTrustedGuestPrices, commitGuestPrices, mergeGuestPrices, guestPriceView, guestPricePatch
 };

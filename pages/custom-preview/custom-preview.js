@@ -116,33 +116,24 @@ function buildOverallTips(plans) {
 }
 
 
-/* 兼容旧版每人报价：无成人/儿童价字段时，guestQuote 视为每人价并拆分。 */
-function normalizeGuestPriceFields(src, adults, children) {
-  const s = src || {};
-  const a = Math.max(0, parseInt(adults, 10) || 0);
-  const c = Math.max(0, parseInt(children, 10) || 0);
-  const hasSplitKeys = Object.prototype.hasOwnProperty.call(s, 'guestAdultPrice')
-    || Object.prototype.hasOwnProperty.call(s, 'guestChildPrice');
-  const clean = (v) => {
-    if (v == null || v === '') return '';
-    const n = Number(v);
-    if (!Number.isNaN(n) && n >= 0) return String(n);
-    return String(v);
-  };
-  let ap = clean(s.guestAdultPrice);
-  let cp = clean(s.guestChildPrice);
-  let total = clean(s.guestQuote);
-  if (!hasSplitKeys && total !== '' && Number(total) > 0) {
-    const unit = Number(total);
-    ap = String(unit);
-    cp = String(unit);
-    const auto = quote.calcGuestTotal(unit, unit, a, c);
-    total = auto > 0 ? String(auto) : '';
-  } else if (total === '' && (ap !== '' || cp !== '')) {
-    const auto = quote.calcGuestTotal(ap, cp, a, c);
-    total = auto > 0 ? String(auto) : '';
+/* 主人本地缓存的三价如果缺了或错了，用云端完整三价改掉。不改行程正文。 */
+function correctLocalGuestPrices(cloudTrip) {
+  const id = cloudTrip && cloudTrip.id;
+  if (!id) return cloudTrip;
+  try {
+    const stored = tripCopy.syncGuestPrices(id, cloudTrip);
+    return stored || cloudTrip;
+  } catch (e) {
+    return cloudTrip;
   }
-  return { guestAdultPrice: ap, guestChildPrice: cp, guestQuote: total };
+}
+
+function inputGuestPrices(data) {
+  return quote.packGuestPrices({
+    guestAdultPrice: data && data.guestAdultPrice,
+    guestChildPrice: data && data.guestChildPrice,
+    guestQuote: data && data.guestQuote
+  });
 }
 
 Page(share.install({
@@ -211,20 +202,8 @@ Page(share.install({
     else if (!fromList && saved.children !== undefined && saved.children !== '') children = saved.children;
     const cover = (base && base.cover) || (!fromList && saved.cover) || '';
     const guestName = (base && base.guestName) || (!fromList && saved.guestName) || '';
-    const priceSrc = (base && (base.guestAdultPrice != null || base.guestChildPrice != null || base.guestQuote != null))
-      ? base
-      : ((!fromList && saved) ? saved : {});
-    const guestPrices = normalizeGuestPriceFields(priceSrc, adults, children);
-    const guestAdultPrice = guestPrices.guestAdultPrice;
-    const guestChildPrice = guestPrices.guestChildPrice;
-    const guestQuote = guestPrices.guestQuote;
-    const guestPrice = quote.guestTotalView({
-      adultPrice: guestAdultPrice,
-      childPrice: guestChildPrice,
-      adults,
-      children,
-      total: guestQuote
-    }) || {};
+    const priceSrc = fromList ? (base || {}) : (saved || {});
+    const pricePatch = quote.guestPricePatch(priceSrc, adults, children);
     const scenicMap = plansScenicMap(this._plans);
     const hotelMap = plansHotelMap(this._plans);
     const clauses = clause.normalizeClauses((base && base.clauses) || (!fromList && saved.clauses) || null);
@@ -254,12 +233,12 @@ Page(share.install({
       carUseCustom: carUse.carUseCustom,
       carUseOffsets: carUse.carUseOffsets,
       guestName,
-      guestAdultPrice,
-      guestChildPrice,
-      guestQuote,
-      guestQuoteText: quote.guestQuoteText({ adultPrice: guestAdultPrice, childPrice: guestChildPrice, total: guestQuote }),
-      guestTotalText: guestPrice.totalText || '',
-      guestTotalNote: guestPrice.note || '',
+      guestAdultPrice: pricePatch.guestAdultPrice,
+      guestChildPrice: pricePatch.guestChildPrice,
+      guestQuote: pricePatch.guestQuote,
+      guestQuoteText: pricePatch.guestQuoteText,
+      guestTotalText: pricePatch.guestTotalText,
+      guestTotalNote: pricePatch.guestTotalNote,
       heroTiles: this.buildHero(plans),
       dayList: plans.map((p, i) => this.buildDay(p, i, days)),
       heroTitle,
@@ -311,14 +290,17 @@ Page(share.install({
     const mine = trip.mine === true || (trip.mine !== false && this._localTripHit);
     this._shareReadyId = trip.id;
     if (mine && this._localTripHit) {
-      this.setData({
+      /* 本地缺单价或单价已经跳过时，云端完整三价为准。只改价格展示和缓存。 */
+      const corrected = correctLocalGuestPrices(trip);
+      const patch = quote.guestPricePatch(corrected, this.data.adults, this.data.children);
+      this.setData(Object.assign({
         readOnly: false,
         canEdit: true,
         sharePending: false,
         fromList: true,
         editingId: trip.id,
         sourceTripId: trip.id
-      });
+      }, patch));
       return;
     }
     const plans = (Array.isArray(trip.plans) ? trip.plans : []).slice();
@@ -330,14 +312,7 @@ Page(share.install({
     const guestName = trip.guestName || '';
     const adultsN = trip.adults != null ? trip.adults : 2;
     const childrenN = trip.children != null ? trip.children : 0;
-    const guestPrices = normalizeGuestPriceFields(trip, adultsN, childrenN);
-    const guestPrice = quote.guestTotalView({
-      adultPrice: guestPrices.guestAdultPrice,
-      childPrice: guestPrices.guestChildPrice,
-      adults: adultsN,
-      children: childrenN,
-      total: guestPrices.guestQuote
-    }) || {};
+    const pricePatch = quote.guestPricePatch(trip, adultsN, childrenN);
     const carUse = carUseState(trip) || { carUseKnown: false, carUseCustom: false, carUseOffsets: null };
     const carContent = carContentState(trip.carId || '', trip);
     this.setData({
@@ -354,12 +329,12 @@ Page(share.install({
       carUseCustom: carUse.carUseCustom,
       carUseOffsets: carUse.carUseOffsets,
       guestName,
-      guestAdultPrice: guestPrices.guestAdultPrice,
-      guestChildPrice: guestPrices.guestChildPrice,
-      guestQuote: guestPrices.guestQuote,
-      guestQuoteText: quote.guestQuoteText({ adultPrice: guestPrices.guestAdultPrice, childPrice: guestPrices.guestChildPrice, total: guestPrices.guestQuote }),
-      guestTotalText: guestPrice.totalText || '',
-      guestTotalNote: guestPrice.note || '',
+      guestAdultPrice: pricePatch.guestAdultPrice,
+      guestChildPrice: pricePatch.guestChildPrice,
+      guestQuote: pricePatch.guestQuote,
+      guestQuoteText: pricePatch.guestQuoteText,
+      guestTotalText: pricePatch.guestTotalText,
+      guestTotalNote: pricePatch.guestTotalNote,
       heroTitle: quote.shareTitle({ days, guestName, place: quote.tripPlace(this._plans, scenicMap, hotelMap) }),
       heroTiles: this.buildHero(this._plans),
       dayList: this._plans.map((p, i) => this.buildDay(p, i, days)),
@@ -448,9 +423,6 @@ Page(share.install({
       carPackageSelections: this.data.carPackageSelections || [],
       carSnap: this.data.carSnap || null,
       guestName: this.data.guestName || '',
-      guestAdultPrice: this.data.guestAdultPrice || '',
-      guestChildPrice: this.data.guestChildPrice || '',
-      guestQuote: this.data.guestQuote || '',
       audience: this.data.audience || '',
       pace: this.data.pace || '',
       clauses: clause.normalizeClauses(this.data.clauses),
@@ -461,6 +433,7 @@ Page(share.install({
         total: this.data.internalView.total || 0
       } : undefined
     };
+    Object.assign(body, inputGuestPrices(this.data));
     if (this.data.carUseKnown) {
       const packed = quote.packCarUse(this.data.carUseCustom, this.data.carUseOffsets);
       body.carUseCustom = packed.carUseCustom;
@@ -484,8 +457,9 @@ Page(share.install({
     if (draft.id) {
       const trips = wx.getStorageSync('myTrips') || [];
       const idx = trips.findIndex(t => t.id === draft.id);
-      const row = Object.assign({}, draft, { title: this.data.heroTitle });
-      if (idx > -1) trips[idx] = Object.assign({}, trips[idx], row);
+      const prev = idx > -1 ? trips[idx] : {};
+      const row = quote.commitGuestPrices(Object.assign({}, prev, draft, { title: this.data.heroTitle }), draft);
+      if (idx > -1) trips[idx] = row;
       else trips.unshift(row);
       wx.setStorageSync('myTrips', trips);
       wx.navigateTo({ url: '/pages/custom/custom?edit=' + encodeURIComponent(draft.id) });
@@ -663,9 +637,6 @@ Page(share.install({
       adults: this.data.adults,
       children: this.data.children,
       guestName: this.data.guestName || '',
-      guestAdultPrice: Number(this.data.guestAdultPrice) || 0,
-      guestChildPrice: Number(this.data.guestChildPrice) || 0,
-      guestQuote: Number(this.data.guestQuote) || 0,
       audience: this.data.audience || '',
       pace: this.data.pace || '',
       clauses: clause.normalizeClauses(this.data.clauses),
@@ -694,6 +665,7 @@ Page(share.install({
       })),
       savedAt: TIME_STAMP
     };
+    Object.assign(trip, inputGuestPrices(this.data));
     if (this.data.carUseKnown) {
       const packed = quote.packCarUse(this.data.carUseCustom, this.data.carUseOffsets);
       trip.carUseCustom = packed.carUseCustom;

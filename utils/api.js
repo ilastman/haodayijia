@@ -359,48 +359,11 @@ const api = {
     return toRoute(p);
   },
 
-  // 我保存的行程（兼容本地 trip 结构）
+  // 我保存的行程（兼容本地 trip 结构）。三价只附上云端真正有的数字，缺单价不补 0。
   async myTrips() {
     const list = await call('userTripCRUD', { action: 'myTrips' });
     if (!list) return null;
-    return list.map(t => Object.assign({
-      id: t.id,
-      title: t.title || '我的专属行程',
-      days: t.days || 0,
-      date: t.date || String(t.createTime || '').slice(0, 10),
-      adults: t.adults,
-      children: t.children,
-      quote: t.quote || null,
-      guestName: t.guestName || '',
-      guestQuote: t.guestQuote || 0,
-      audience: t.audience || '',
-      pace: t.pace || '',
-      clauses: t.clauses || null,
-      cover: t.cover || '',
-      carId: t.carId || '',
-      carPackageSelections: Array.isArray(t.carPackageSelections) ? t.carPackageSelections : [],
-      carSnap: (t.carSnap && t.carSnap.id) ? t.carSnap : null,
-      carCostOverride: t.carCostOverride || '',
-      staffRemark: t.staffRemark || '',
-      plans: (Array.isArray(t.plans) && t.plans.length)
-        ? t.plans.map(p => ({
-          scenicIds: p.scenicIds || [],
-          hotelId: p.hotelId || '',
-          altHotelIds: p.altHotelIds || [],
-          note: p.note || '',
-          roomType: p.roomType || '',
-          roomQty: p.roomQty || 1,
-          hotelBookings: Array.isArray(p.hotelBookings) ? p.hotelBookings : [],
-          promoImgs: Array.isArray(p.promoImgs) ? p.promoImgs.slice(0, 2) : [],
-          scenicSnaps: (Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).filter(x => x && x.id).slice(0, 20),
-          packageSelections: Array.isArray(p.packageSelections) ? p.packageSelections : [],
-          hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10),
-          dayTitle: p.dayTitle || ''
-        }))
-        : (t.plan ? [{ scenicIds: [], hotelId: '', altHotelIds: [], note: t.plan, roomType: '', roomQty: 1, promoImgs: [], scenicSnaps: [], hotelSnaps: [] }] : []),
-      savedAt: t.createTime || '',
-      isPublish: t.status === 'published'
-    }, quote.hasCarUseField(t) ? quote.pickCarUse(t) : {}));
+    return list.map(mapMyTrip);
   },
 
   // delete my trip in cloud (openid scoped); returns true on success
@@ -428,17 +391,7 @@ const api = {
   async getPublicTrip(id) {
     if (!id) return null;
     const t = await call('userTripCRUD', { action: 'getPublic', id });
-    if (!t || !t.id) return null;
-    if (t.quote) delete t.quote;
-    if (t.internalQuote) delete t.internalQuote;
-    delete t.carCostOverride;
-    /* 计费日选择不是报价金额，分享载入要保留；没有该字段则不补 false */
-    if (quote.hasCarUseField(t)) {
-      const carUse = quote.pickCarUse(t);
-      t.carUseCustom = carUse.carUseCustom;
-      t.carUseOffsets = carUse.carUseOffsets;
-    }
-    return t;
+    return normalizePublicTrip(t);
   },
 
   // 员工备注（仅员工；返回 code：200 成功 / 404 云端无此行程）
@@ -468,5 +421,67 @@ const api = {
   }
 };
 
+function mapMyTrip(t) {
+  return Object.assign({
+    id: t.id,
+    title: t.title || '我的专属行程',
+    days: t.days || 0,
+    date: t.date || String(t.createTime || '').slice(0, 10),
+    adults: t.adults,
+    children: t.children,
+    quote: t.quote || null,
+    guestName: t.guestName || '',
+    audience: t.audience || '',
+    pace: t.pace || '',
+    clauses: t.clauses || null,
+    cover: t.cover || '',
+    carId: t.carId || '',
+    carPackageSelections: Array.isArray(t.carPackageSelections) ? t.carPackageSelections : [],
+    carSnap: (t.carSnap && t.carSnap.id) ? t.carSnap : null,
+    carCostOverride: t.carCostOverride || '',
+    staffRemark: t.staffRemark || '',
+    plans: (Array.isArray(t.plans) && t.plans.length)
+      ? t.plans.map(p => ({
+        scenicIds: p.scenicIds || [],
+        hotelId: p.hotelId || '',
+        altHotelIds: p.altHotelIds || [],
+        note: p.note || '',
+        roomType: p.roomType || '',
+        roomQty: p.roomQty || 1,
+        hotelBookings: Array.isArray(p.hotelBookings) ? p.hotelBookings : [],
+        promoImgs: Array.isArray(p.promoImgs) ? p.promoImgs.slice(0, 2) : [],
+        scenicSnaps: (Array.isArray(p.scenicSnaps) ? p.scenicSnaps : []).filter(x => x && x.id).slice(0, 20),
+        packageSelections: Array.isArray(p.packageSelections) ? p.packageSelections : [],
+        hotelSnaps: (Array.isArray(p.hotelSnaps) ? p.hotelSnaps : []).filter(x => x && x.id).slice(0, 10),
+        dayTitle: p.dayTitle || ''
+      }))
+      : (t.plan ? [{ scenicIds: [], hotelId: '', altHotelIds: [], note: t.plan, roomType: '', roomQty: 1, promoImgs: [], scenicSnaps: [], hotelSnaps: [] }] : []),
+    savedAt: t.createTime || '',
+    isPublish: t.status === 'published'
+  }, quote.hasCarUseField(t) ? quote.pickCarUse(t) : {}, quote.packGuestPrices(t));
+}
+
+function normalizePublicTrip(t) {
+  if (!t || !t.id) return null;
+  if (t.quote) delete t.quote;
+  if (t.internalQuote) delete t.internalQuote;
+  delete t.carCostOverride;
+  /* 计费日选择不是报价金额，分享载入要保留；没有该字段则不补 false */
+  if (quote.hasCarUseField(t)) {
+    const carUse = quote.pickCarUse(t);
+    t.carUseCustom = carUse.carUseCustom;
+    t.carUseOffsets = carUse.carUseOffsets;
+  }
+  /* 三价原样保留：显式 0 留下，缺的键不补成 0，也不用总价去填单价。 */
+  const prices = quote.packGuestPrices(t);
+  delete t.guestAdultPrice;
+  delete t.guestChildPrice;
+  delete t.guestQuote;
+  Object.assign(t, prices);
+  return t;
+}
+
 api.mapVehicle = mapVehicle;
+api.mapMyTrip = mapMyTrip;
+api.normalizePublicTrip = normalizePublicTrip;
 module.exports = api;
